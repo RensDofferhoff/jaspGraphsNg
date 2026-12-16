@@ -1,0 +1,420 @@
+# Signature JASP Bayesian statistical plots (`jaspGraphsNg`).
+# Parity with Python `jasp_graphs.bayesian` targeting Vega-Lite v6 & `@jasp/results-ui`.
+
+#' Build JASP's signature Bayes factor probability wheel (`data | H₁` vs `data | H₀`).
+#' @export
+jg_bf_pizza <- function(bf10, hypothesis = c("two-sided", "greater", "less"), size = 84L) {
+  hypothesis <- match.arg(hypothesis)
+  probs <- jg_bf_posterior_probs(bf10)
+  lbls <- jg_hypothesis_labels(hypothesis)
+  df <- data.frame(
+    hypothesis = c(paste("data |", lbls[1L]), paste("data |", lbls[2L])),
+    prob       = probs,
+    order      = c(0L, 1L),
+    stringsAsFactors = FALSE
+  )
+  radius <- max(16L, as.integer(floor(size * 0.44)))
+  vl_chart(df) |>
+    vl_mark_arc(outerRadius = radius, strokeWidth = 1.0) |>
+    vl_encode(
+      theta = vl_q("prob", stack = TRUE),
+      order = vl_q("order"),
+      color = vl_n("hypothesis", title = NULL, legend = vl_legend(orient = "right", labelFontSize = 10, symbolSize = 60)),
+      tooltip = list(
+        vl_tooltip("hypothesis:N", title = "Evidence"),
+        vl_tooltip("prob:Q", format = ".1%", title = "P(H | data)")
+      )
+    ) |>
+    vl_properties(width = as.integer(size), height = as.integer(size))
+}
+
+.summary_header <- function(lines, bf10, hypothesis, show_pizza, width) {
+  text_df <- data.frame(
+    line = as.character(lines),
+    row  = seq.int(0L, length.out = length(lines)),
+    stringsAsFactors = FALSE
+  )
+  text_width <- if (isTRUE(show_pizza)) max(180L, as.integer(width) - 190L) else as.integer(width)
+  summary <- vl_chart(text_df) |>
+    vl_mark_text(align = "left", baseline = "middle", fontSize = 11) |>
+    vl_encode(
+      x    = vl_value(6),
+      y    = vl_o("row", axis = NULL),
+      text = vl_n("line")
+    ) |>
+    vl_properties(width = text_width, height = max(64L, length(lines) * 18L))
+
+  if (!isTRUE(show_pizza)) return(summary)
+  pizza <- jg_bf_pizza(bf10, hypothesis = hypothesis, size = 76L)
+  vl_hconcat(summary, pizza, spacing = 12L) |> vl_resolve_scale(color = "independent")
+}
+
+.add_jeffreys_layers <- function(base_layers, x_max, y_min, y_max, bf_type, hypothesis) {
+  th <- jg_jeffreys_thresholds_df(y_min, y_max, bf_type = bf_type, hypothesis = hypothesis)
+  out <- base_layers
+  if (nrow(th$rules) > 0L) {
+    null_df  <- th$rules[th$rules$is_null, , drop = FALSE]
+    other_df <- th$rules[!th$rules$is_null, , drop = FALSE]
+    if (nrow(other_df) > 0L) {
+      out <- c(list(
+        vl_chart(other_df) |>
+          vl_mark_rule(strokeDash = c(3, 3), opacity = 0.35, strokeWidth = 1.0) |>
+          vl_encode(y = vl_q("y"))
+      ), out)
+    }
+    if (nrow(null_df) > 0L) {
+      out <- c(list(
+        vl_chart(null_df) |>
+          vl_mark_rule(opacity = 0.6, strokeWidth = 1.2) |>
+          vl_encode(y = vl_q("y"))
+      ), out)
+    }
+  }
+  if (nrow(th$labels) > 0L) {
+    lbl_df <- th$labels
+    lbl_df$x_edge <- rep(as.numeric(x_max), nrow(lbl_df))
+    out[[length(out) + 1L]] <- vl_chart(lbl_df) |>
+      vl_mark_text(align = "right", dx = -4, fontSize = 9.5, opacity = 0.65) |>
+      vl_encode(x = vl_q("x_edge"), y = vl_q("y"), text = vl_n("evidence"))
+  }
+  out
+}
+
+#' Build JASP's signature Prior and Posterior plot (curves, Savage-Dickey dots, CrI bar, pizza wheel).
+#' @export
+jg_prior_and_posterior <- function(x, prior_density, posterior_density,
+                                   bf10,
+                                   log_bf10 = NULL,
+                                   median = NULL,
+                                   ci_lower = NULL,
+                                   ci_upper = NULL,
+                                   ci_level = 0.95,
+                                   prior_at_zero = NULL,
+                                   posterior_at_zero = NULL,
+                                   parameter_label = "Effect size \u03b4",
+                                   hypothesis = c("two-sided", "greater", "less"),
+                                   bf_type = c("BF10", "BF01", "LogBF10"),
+                                   show_pizza = TRUE,
+                                   show_savage_dickey = TRUE,
+                                   show_cri = TRUE,
+                                   width = 480L, height = 300L) {
+  hypothesis <- match.arg(hypothesis)
+  bf_type <- match.arg(bf_type)
+  parameter_label <- .decode_lbl(parameter_label)
+
+  x_arr <- as.numeric(x)
+  prior_arr <- as.numeric(prior_density)
+  post_arr <- as.numeric(posterior_density)
+  n <- length(x_arr)
+  if (n < 2L || length(prior_arr) != n || length(post_arr) != n) {
+    stop("x, prior_density, and posterior_density must be same-length vectors of length >= 2", call. = FALSE)
+  }
+
+  curves_df <- data.frame(
+    x       = c(x_arr, x_arr),
+    density = c(prior_arr, post_arr),
+    curve   = c(rep("Prior", n), rep("Posterior", n)),
+    stringsAsFactors = FALSE
+  )
+
+  max_y <- max(c(prior_arr, post_arr, 1e-9), na.rm = TRUE)
+  y_top <- max_y * if (isTRUE(show_cri) && !is.null(ci_lower) && !is.null(ci_upper)) 1.22 else 1.10
+
+  lines <- vl_chart(curves_df) |>
+    vl_mark_line(strokeWidth = 2.0) |>
+    vl_encode(
+      x = vl_q("x", title = parameter_label),
+      y = vl_q("density", title = "Density", scale = vl_scale(domain = c(0.0, y_top))),
+      strokeDash = vl_n(
+        "curve",
+        title = NULL,
+        sort  = c("Posterior", "Prior"),
+        scale = vl_scale(
+          domain = c("Posterior", "Prior"),
+          range  = I(list(I(list(1, 0)), I(list(6, 4))))
+        )
+      ),
+      color = vl_n("curve", title = NULL, sort = c("Posterior", "Prior")),
+      tooltip = list(
+        vl_tooltip("curve:N", title = "Distribution"),
+        vl_tooltip("x:Q", format = ".3f", title = parameter_label),
+        vl_tooltip("density:Q", format = ".4f", title = "Density")
+      )
+    )
+
+  layers <- list(lines)
+
+  if (isTRUE(show_savage_dickey)) {
+    p0 <- prior_at_zero
+    q0 <- posterior_at_zero
+    if (is.null(p0) && min(x_arr) <= 0 && max(x_arr) >= 0) p0 <- stats::approx(x_arr, prior_arr, xout = 0)$y
+    if (is.null(q0) && min(x_arr) <= 0 && max(x_arr) >= 0) q0 <- stats::approx(x_arr, post_arr, xout = 0)$y
+    if (!is.null(p0) && !is.null(q0) && is.finite(p0) && is.finite(q0)) {
+      sd_df <- data.frame(
+        x       = c(0.0, 0.0),
+        density = c(p0, q0),
+        point   = c("Prior at 0", "Posterior at 0"),
+        stringsAsFactors = FALSE
+      )
+      layers[[length(layers) + 1L]] <- vl_chart(sd_df) |>
+        vl_mark_point(size = 75, filled = TRUE, strokeWidth = 1.5) |>
+        vl_encode(
+          x     = vl_q("x"),
+          y     = vl_q("density"),
+          shape = vl_n("point", legend = NULL),
+          tooltip = list(
+            vl_tooltip("point:N", title = "Savage\u2013Dickey"),
+            vl_tooltip("density:Q", format = ".4f", title = "Density")
+          )
+        )
+    }
+  }
+
+  if (isTRUE(show_cri) && !is.null(ci_lower) && !is.null(ci_upper)) {
+    bar_y <- max_y * 1.12
+    ci_pct <- as.integer(round(ci_level * 100))
+    ci_df <- data.frame(lo = as.numeric(ci_lower), hi = as.numeric(ci_upper), y = bar_y)
+    layers[[length(layers) + 1L]] <- vl_chart(ci_df) |>
+      vl_mark_rule(strokeWidth = 2.0) |>
+      vl_encode(x = vl_q("lo"), x2 = vl_q("hi"), y = vl_q("y"))
+
+    ticks_df <- data.frame(
+      x     = c(as.numeric(ci_lower), as.numeric(ci_upper)),
+      y     = c(bar_y, bar_y),
+      label = c(sprintf("%d%% CI Lower", ci_pct), sprintf("%d%% CI Upper", ci_pct)),
+      stringsAsFactors = FALSE
+    )
+    layers[[length(layers) + 1L]] <- vl_chart(ticks_df) |>
+      vl_mark_tick(thickness = 2.0, size = 10, orient = "vertical") |>
+      vl_encode(
+        x = vl_q("x"), y = vl_q("y"),
+        tooltip = list(vl_tooltip("label:N"), vl_tooltip("x:Q", format = ".3f", title = "Value"))
+      )
+
+    if (!is.null(median)) {
+      med_df <- data.frame(x = as.numeric(median), y = bar_y, label = "Posterior Median", stringsAsFactors = FALSE)
+      layers[[length(layers) + 1L]] <- vl_chart(med_df) |>
+        vl_mark_point(filled = TRUE, size = 65) |>
+        vl_encode(
+          x = vl_q("x"), y = vl_q("y"),
+          tooltip = list(vl_tooltip("label:N"), vl_tooltip("x:Q", format = ".3f", title = "Median"))
+        )
+    }
+  }
+
+  main_chart <- vl_layer(layers) |> vl_properties(width = as.integer(width), height = as.integer(height))
+
+  sym <- jg_bf_symbol(bf_type, hypothesis)
+  lines_text <- sprintf("%s = %s  (%s)", sym, jg_format_bf_text(bf10, bf_type, log_bf10 = log_bf10),
+                        jg_jeffreys_evidence_label(bf10, hypothesis))
+  if (bf_type == "BF10") {
+    lines_text <- c(lines_text, sprintf("%s = %s", jg_bf_symbol("BF01", hypothesis),
+                                        jg_format_bf_text(bf10, "BF01", log_bf10 = log_bf10)))
+  }
+  if (!is.null(median)) {
+    if (!is.null(ci_lower) && !is.null(ci_upper)) {
+      ci_pct <- as.integer(round(ci_level * 100))
+      lines_text <- c(lines_text, sprintf("median = %.3f, %d%% CI: [%.3f, %.3f]",
+                                          as.numeric(median), ci_pct, as.numeric(ci_lower), as.numeric(ci_upper)))
+    } else {
+      lines_text <- c(lines_text, sprintf("median = %.3f", as.numeric(median)))
+    }
+  }
+
+  header <- .summary_header(lines_text, bf10 = bf10, hypothesis = hypothesis,
+                            show_pizza = show_pizza, width = width)
+  vl_vconcat(header, main_chart, spacing = 6L) |>
+    vl_resolve_scale(color = "independent", shape = "independent", strokeDash = "independent")
+}
+
+#' Build JASP's signature Bayes Factor Robustness Check plot (curve + markers + Jeffreys bands).
+#' @export
+jg_bf_robustness <- function(rscale, bf10,
+                             log_bf10 = NULL,
+                             user_rscale = sqrt(0.5),
+                             user_bf10 = NULL,
+                             user_log_bf10 = NULL,
+                             hypothesis = c("two-sided", "greater", "less"),
+                             bf_type = c("BF10", "BF01", "LogBF10"),
+                             show_evidence_bands = TRUE,
+                             show_max_bf = TRUE,
+                             show_pizza = TRUE,
+                             width = 480L, height = 320L) {
+  hypothesis <- match.arg(hypothesis)
+  bf_type <- match.arg(bf_type)
+
+  r_arr <- as.numeric(rscale)
+  bf_arr <- as.numeric(bf10)
+  if (length(r_arr) != length(bf_arr) || length(r_arr) < 2L) {
+    stop("rscale and bf10 must be same-length vectors of length >= 2", call. = FALSE)
+  }
+  ord <- order(r_arr)
+  r_arr <- r_arr[ord]
+  bf_arr <- bf_arr[ord]
+  log_arr <- if (!is.null(log_bf10)) as.numeric(log_bf10)[ord] else NULL
+
+  plot_bf_type <- bf_type
+  y_vals <- vapply(seq_along(bf_arr), function(i) {
+    jg_bf_display_value(bf_arr[i], bf_type = plot_bf_type,
+                        log_bf10 = if (!is.null(log_arr)) log_arr[i] else NULL)
+  }, numeric(1L))
+  if (plot_bf_type != "LogBF10" && any(!is.finite(y_vals) | y_vals <= 0) && !is.null(log_arr)) {
+    plot_bf_type <- "LogBF10"
+    y_vals <- log_arr
+  }
+
+  curve_df <- data.frame(
+    rscale = r_arr,
+    y      = y_vals,
+    bf10   = ifelse(is.finite(bf_arr), bf_arr, NA_real_)
+  )
+  y_title <- jg_bf_symbol(plot_bf_type, hypothesis)
+  y_scale <- if (plot_bf_type == "LogBF10") vl_scale(type = "linear") else vl_scale(type = "log")
+
+  line <- vl_chart(curve_df) |>
+    vl_mark_line(strokeWidth = 2.0) |>
+    vl_encode(
+      x = vl_q("rscale", title = "Cauchy prior width r"),
+      y = vl_q("y", title = y_title, scale = y_scale),
+      tooltip = list(
+        vl_tooltip("rscale:Q", format = ".3f", title = "r"),
+        vl_tooltip("y:Q", format = ".3f", title = y_title)
+      )
+    )
+
+  m_labels <- c("User prior", "Wide (r = 1)", "Ultrawide (r = \u221a2)")
+  m_targets <- c(as.numeric(user_rscale), 1.0, sqrt(2.0))
+  m_idx <- vapply(m_targets, function(tr) which.min(abs(r_arr - tr)), integer(1L))
+  if (isTRUE(show_max_bf)) {
+    best_i <- which.max(if (!is.null(log_arr)) log_arr else bf_arr)
+    m_labels <- c(m_labels, sprintf("Max %s (r = %.3f)", jg_bf_symbol("BF10", hypothesis), r_arr[best_i]))
+    m_idx <- c(m_idx, best_i)
+  }
+
+  markers_df <- data.frame(
+    label  = m_labels,
+    rscale = r_arr[m_idx],
+    y      = y_vals[m_idx],
+    stringsAsFactors = FALSE
+  )
+  pts <- vl_chart(markers_df) |>
+    vl_mark_point(filled = TRUE, size = 90) |>
+    vl_encode(
+      x     = vl_q("rscale"),
+      y     = vl_q("y"),
+      color = vl_n("label", title = "Prior"),
+      shape = vl_n("label", title = "Prior"),
+      tooltip = list(
+        vl_tooltip("label:N", title = "Marker"),
+        vl_tooltip("rscale:Q", format = ".3f", title = "r"),
+        vl_tooltip("y:Q", format = ".3f", title = y_title)
+      )
+    )
+
+  layers <- list(line, pts)
+  if (isTRUE(show_evidence_bands)) {
+    null_y <- if (plot_bf_type == "LogBF10") 0.0 else 1.0
+    layers <- .add_jeffreys_layers(
+      layers,
+      x_max = max(r_arr),
+      y_min = min(min(y_vals), null_y),
+      y_max = max(max(y_vals), null_y),
+      bf_type = plot_bf_type,
+      hypothesis = hypothesis
+    )
+  }
+
+  main_chart <- vl_layer(layers) |> vl_properties(width = as.integer(width), height = as.integer(height))
+  if (!isTRUE(show_pizza)) return(main_chart)
+
+  ui <- which.min(abs(r_arr - as.numeric(user_rscale)))
+  ref_bf10 <- if (!is.null(user_bf10)) as.numeric(user_bf10) else bf_arr[ui]
+  ref_lbf  <- if (!is.null(user_log_bf10)) as.numeric(user_log_bf10) else if (!is.null(log_arr)) log_arr[ui] else NULL
+  hdr_sym  <- jg_bf_symbol(bf_type, hypothesis)
+  header <- .summary_header(
+    c(
+      sprintf("User prior (r = %.3f): %s = %s", as.numeric(user_rscale), hdr_sym,
+              jg_format_bf_text(ref_bf10, bf_type, log_bf10 = ref_lbf)),
+      jg_jeffreys_evidence_label(ref_bf10, hypothesis)
+    ),
+    bf10 = ref_bf10, hypothesis = hypothesis, show_pizza = TRUE, width = width
+  )
+  vl_vconcat(header, main_chart, spacing = 6L) |>
+    vl_resolve_scale(color = "independent", shape = "independent")
+}
+
+#' Build JASP's signature Sequential Analysis plot (cumulative BF + Jeffreys bands + pizza wheel).
+#' @export
+jg_bf_sequential <- function(n, bf10,
+                             log_bf10 = NULL,
+                             hypothesis = c("two-sided", "greater", "less"),
+                             bf_type = c("BF10", "BF01", "LogBF10"),
+                             show_evidence_bands = TRUE,
+                             show_pizza = TRUE,
+                             width = 480L, height = 320L) {
+  hypothesis <- match.arg(hypothesis)
+  bf_type <- match.arg(bf_type)
+
+  n_arr <- as.integer(n)
+  bf_arr <- as.numeric(bf10)
+  if (length(n_arr) != length(bf_arr) || length(n_arr) < 1L) {
+    stop("n and bf10 must be same-length non-empty vectors", call. = FALSE)
+  }
+  log_arr <- if (!is.null(log_bf10)) as.numeric(log_bf10) else NULL
+
+  plot_bf_type <- bf_type
+  y_vals <- vapply(seq_along(bf_arr), function(i) {
+    jg_bf_display_value(bf_arr[i], bf_type = plot_bf_type,
+                        log_bf10 = if (!is.null(log_arr)) log_arr[i] else NULL)
+  }, numeric(1L))
+  if (plot_bf_type != "LogBF10" && any(!is.finite(y_vals) | y_vals <= 0) && !is.null(log_arr)) {
+    plot_bf_type <- "LogBF10"
+    y_vals <- log_arr
+  }
+
+  seq_df <- data.frame(n = n_arr, y = y_vals)
+  y_title <- jg_bf_symbol(plot_bf_type, hypothesis)
+  y_scale <- if (plot_bf_type == "LogBF10") vl_scale(type = "linear") else vl_scale(type = "log")
+
+  line <- vl_chart(seq_df) |>
+    vl_mark_line(point = length(n_arr) <= 80L, strokeWidth = 2.0) |>
+    vl_encode(
+      x = vl_q("n", title = "n"),
+      y = vl_q("y", title = y_title, scale = y_scale),
+      tooltip = list(
+        vl_tooltip("n:Q", title = "n"),
+        vl_tooltip("y:Q", format = ".3f", title = y_title)
+      )
+    )
+
+  layers <- list(line)
+  if (isTRUE(show_evidence_bands)) {
+    null_y <- if (plot_bf_type == "LogBF10") 0.0 else 1.0
+    layers <- .add_jeffreys_layers(
+      layers,
+      x_max = max(n_arr),
+      y_min = min(min(y_vals), null_y),
+      y_max = max(max(y_vals), null_y),
+      bf_type = plot_bf_type,
+      hypothesis = hypothesis
+    )
+  }
+
+  main_chart <- vl_layer(layers) |> vl_properties(width = as.integer(width), height = as.integer(height))
+  if (!isTRUE(show_pizza)) return(main_chart)
+
+  last_i <- length(bf_arr)
+  final_bf10 <- bf_arr[last_i]
+  final_lbf  <- if (!is.null(log_arr)) log_arr[last_i] else NULL
+  hdr_sym    <- jg_bf_symbol(bf_type, hypothesis)
+  header <- .summary_header(
+    c(
+      sprintf("Final (n = %d): %s = %s", n_arr[last_i], hdr_sym,
+              jg_format_bf_text(final_bf10, bf_type, log_bf10 = final_lbf)),
+      jg_jeffreys_evidence_label(final_bf10, hypothesis)
+    ),
+    bf10 = final_bf10, hypothesis = hypothesis, show_pizza = TRUE, width = width
+  )
+  vl_vconcat(header, main_chart, spacing = 6L) |>
+    vl_resolve_scale(color = "independent")
+}

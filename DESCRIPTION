@@ -1,0 +1,27 @@
+Package: jaspGraphsNg
+Title: Vega-Lite v6 Chart DSL and Canonical Statistical Plots for JASP NG
+Version: 0.1.0
+Authors@R: person("JASP", "Team", email = "dev@jasp-stats.org", role = c("aut", "cre"))
+Description: Pure-R zero-JavaScript pipe-friendly Vega-Lite v6 grammar builder
+    (vl_*) and canonical theme-free JASP statistical plots (jg_*) targeting
+    neo-v2 results documents and @jasp/results-ui. Supports automatic lazy
+    Arrow IPC sidecar externalization, _row_id brushing/selection, D11 label
+    decoding, and a Level 2 custom SVG/PNG escape hatch.
+License: GPL (>= 3)
+Encoding: UTF-8
+RoxygenNote: 7.3.2
+Imports:
+    grDevices,
+    jaspNg,
+    jsonlite,
+    stats
+Suggests:
+    ggplot2,
+    svglite,
+    testthat,
+    vegawidget
+Depends:
+    R (>= 4.1.0)
+URL: https://github.com/RensDofferhoff/jaspGraphsNg
+Remotes:
+    RensDofferhoff/jaspNg
