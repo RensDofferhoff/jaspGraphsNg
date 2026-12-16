@@ -52,6 +52,8 @@ export(jg_format_bf_text)
 # Canonical descriptive & distribution charts
 export(jg_descriptives_interval)
 export(jg_bar_plot)
+export(jg_histogram)
+export(jg_boxplot)
 export(jg_qq_plot)
 export(jg_raincloud)
 export(jg_scatter)

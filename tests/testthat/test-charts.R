@@ -57,12 +57,15 @@ test_that("all 9 canonical jg_* charts produce valid neo-v2 plot documents and A
   expect_equal(qq_node$spec$layer[[3L]]$data$format$type, "arrow")
   expect_true(file.exists(file.path(td, qq_node$spec$layer[[3L]]$data$url)))
 
-  # Scatter marginal areas must be unstacked (stack = NULL)
+  # Scatter marginal areas must be unstacked (stack = NULL), with right marginal split into area + ordered line
   sc_node <- doc$nodes[[6L]]
   expect_true(isTRUE(sc_node$selectable))
   expect_null(sc_node$spec$vconcat[[1L]]$encoding$y$stack)
-  expect_null(sc_node$spec$vconcat[[2L]]$hconcat[[2L]]$encoding$x$stack)
-  expect_equal(sc_node$spec$vconcat[[2L]]$hconcat[[2L]]$encoding$order$field, "val")
+  right_layers <- sc_node$spec$vconcat[[2L]]$hconcat[[2L]]$layer
+  expect_equal(length(right_layers), 2L)
+  expect_null(right_layers[[1L]]$encoding$x$stack)
+  expect_null(right_layers[[1L]]$encoding$order)
+  expect_equal(right_layers[[2L]]$encoding$order$field, "v")
 })
 
 test_that("Bayesian evidence helpers match JASP semantics and handle overflow/underflow", {
@@ -93,4 +96,38 @@ test_that("jg_render_custom_plot writes content-addressed SVG/PNG assets cleanly
   rep <- jaspNg::jasp_report(output_dir = td)
   rep$custom_plot("plots/custom_quad", "Quadratic", asset = res$asset, recipe_key = res$recipe_key)
   jaspNg::expect_valid_document(rep$to_document())
+})
+
+test_that("jg_histogram emits binned vertical bars with optional density and rug", {
+  set.seed(7)
+  x <- stats::rnorm(80)
+  h_plain <- jg_histogram(x, x_label = "Score")
+  expect_true(isTRUE(h_plain$encoding$x$bin$binned))
+  expect_equal(h_plain$encoding$x2$field, "bin_end")
+  expect_equal(h_plain$encoding$y$title, "Counts")
+
+  h_full <- jg_histogram(x, x_label = "Score", show_density = TRUE, show_rug = TRUE)
+  expect_equal(length(h_full$layer), 3L)
+  expect_true(isTRUE(h_full$layer[[1L]]$encoding$x$bin$binned))
+  expect_equal(h_full$layer[[1L]]$encoding$y$title, "Density")
+})
+
+test_that("jg_boxplot builds full-width box, whisker caps, median rule, symmetric violin, outliers, and jitter", {
+  set.seed(11)
+  vals <- c(stats::rnorm(40, 0, 1), 6.5, stats::rnorm(40, 1.5, 1), -5.0)
+  grps <- c(rep("A", 41), rep("B", 41))
+  spec <- jg_boxplot(
+    groups = grps, values = vals,
+    group_label = "Group", value_label = "Y",
+    show_box = TRUE, show_violin = TRUE, show_jitter = FALSE,
+    label_outliers = TRUE, use_color_palette = TRUE
+  )
+  expect_gte(length(spec$layer), 7L)
+  # Box rect layer spans g_idx +/- 0.16 (width = 0.32)
+  rect_layer <- Filter(function(l) identical(l$mark$type, "rect"), spec$layer)[[1L]]
+  widths <- as.numeric(rect_layer$data$values$x_hi) - as.numeric(rect_layer$data$values$x_lo)
+  expect_equal(widths, c(0.32, 0.32), tolerance = 1e-6)
+  # Jitter variant
+  spec_j <- jg_boxplot(groups = grps, values = vals, show_box = TRUE, show_jitter = TRUE)
+  expect_gte(length(spec_j$layer), 6L)
 })
