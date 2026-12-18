@@ -14,11 +14,14 @@ export(vl_mark_arc)
 export(vl_mark_errorbar)
 export(vl_mark_boxplot)
 export(vl_encode)
+export(vl_escape_field)
 export(vl_field)
 export(vl_q)
 export(vl_n)
 export(vl_o)
 export(vl_t)
+export(vl_text)
+export(vl_temporal)
 export(vl_value)
 export(vl_datum)
 export(vl_cond)
@@ -49,6 +52,9 @@ export(jg_jeffreys_evidence_label)
 export(jg_jeffreys_thresholds_df)
 export(jg_format_bf_text)
 
+# Shared JASP palettes
+export(jg_palette)
+
 # Canonical descriptive & distribution charts
 export(jg_descriptives_interval)
 export(jg_bar_plot)
@@ -57,6 +63,18 @@ export(jg_boxplot)
 export(jg_qq_plot)
 export(jg_raincloud)
 export(jg_scatter)
+export(jg_likert)
+export(jg_pareto)
+export(jg_pie)
+export(jg_correlation_matrix)
+
+# Standard diagnostic & model-evaluation charts
+export(jg_heatmap)
+export(jg_residuals_plot)
+export(jg_roc_curve)
+export(jg_scree_plot)
+export(jg_forest_plot)
+export(jg_trace_plot)
 
 # Canonical Bayesian charts
 export(jg_bf_pizza)

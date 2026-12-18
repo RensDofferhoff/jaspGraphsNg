@@ -91,6 +91,8 @@ jg_prior_and_posterior <- function(x, prior_density, posterior_density,
                                    ci_level = 0.95,
                                    prior_at_zero = NULL,
                                    posterior_at_zero = NULL,
+                                   null_x = 0.0,
+                                   median_prefix = "median",
                                    parameter_label = "Effect size \u03b4",
                                    hypothesis = c("two-sided", "greater", "less"),
                                    bf_type = c("BF10", "BF01", "LogBF10"),
@@ -121,7 +123,7 @@ jg_prior_and_posterior <- function(x, prior_density, posterior_density,
   y_top <- max_y * if (isTRUE(show_cri) && !is.null(ci_lower) && !is.null(ci_upper)) 1.22 else 1.10
 
   lines <- vl_chart(curves_df) |>
-    vl_mark_line(strokeWidth = 2.0) |>
+    vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
     vl_encode(
       x = vl_q("x", title = parameter_label),
       y = vl_q("density", title = "Density", scale = vl_scale(domain = c(0.0, y_top))),
@@ -145,19 +147,21 @@ jg_prior_and_posterior <- function(x, prior_density, posterior_density,
   layers <- list(lines)
 
   if (isTRUE(show_savage_dickey)) {
+    nx <- as.numeric(null_x)[1L]
     p0 <- prior_at_zero
     q0 <- posterior_at_zero
-    if (is.null(p0) && min(x_arr) <= 0 && max(x_arr) >= 0) p0 <- stats::approx(x_arr, prior_arr, xout = 0)$y
-    if (is.null(q0) && min(x_arr) <= 0 && max(x_arr) >= 0) q0 <- stats::approx(x_arr, post_arr, xout = 0)$y
+    if (is.null(p0) && min(x_arr) <= nx && max(x_arr) >= nx) p0 <- stats::approx(x_arr, prior_arr, xout = nx)$y
+    if (is.null(q0) && min(x_arr) <= nx && max(x_arr) >= nx) q0 <- stats::approx(x_arr, post_arr, xout = nx)$y
     if (!is.null(p0) && !is.null(q0) && is.finite(p0) && is.finite(q0)) {
+      null_lbl <- if (nx == 0.0) "0" else sprintf("%g", nx)
       sd_df <- data.frame(
-        x       = c(0.0, 0.0),
+        x       = c(nx, nx),
         density = c(p0, q0),
-        point   = c("Prior at 0", "Posterior at 0"),
+        point   = c(paste("Prior at", null_lbl), paste("Posterior at", null_lbl)),
         stringsAsFactors = FALSE
       )
       layers[[length(layers) + 1L]] <- vl_chart(sd_df) |>
-        vl_mark_point(size = 75, filled = TRUE, strokeWidth = 1.5) |>
+        vl_mark_point(size = 75, filled = TRUE, strokeWidth = 1.5, clip = TRUE) |>
         vl_encode(
           x     = vl_q("x"),
           y     = vl_q("density"),
@@ -175,7 +179,7 @@ jg_prior_and_posterior <- function(x, prior_density, posterior_density,
     ci_pct <- as.integer(round(ci_level * 100))
     ci_df <- data.frame(lo = as.numeric(ci_lower), hi = as.numeric(ci_upper), y = bar_y)
     layers[[length(layers) + 1L]] <- vl_chart(ci_df) |>
-      vl_mark_rule(strokeWidth = 2.0) |>
+      vl_mark_rule(strokeWidth = 2.0, clip = TRUE) |>
       vl_encode(x = vl_q("lo"), x2 = vl_q("hi"), y = vl_q("y"))
 
     ticks_df <- data.frame(
@@ -185,7 +189,7 @@ jg_prior_and_posterior <- function(x, prior_density, posterior_density,
       stringsAsFactors = FALSE
     )
     layers[[length(layers) + 1L]] <- vl_chart(ticks_df) |>
-      vl_mark_tick(thickness = 2.0, size = 10, orient = "vertical") |>
+      vl_mark_tick(thickness = 2.0, size = 10, orient = "vertical", clip = TRUE) |>
       vl_encode(
         x = vl_q("x"), y = vl_q("y"),
         tooltip = list(vl_tooltip("label:N"), vl_tooltip("x:Q", format = ".3f", title = "Value"))
@@ -194,7 +198,7 @@ jg_prior_and_posterior <- function(x, prior_density, posterior_density,
     if (!is.null(median)) {
       med_df <- data.frame(x = as.numeric(median), y = bar_y, label = "Posterior Median", stringsAsFactors = FALSE)
       layers[[length(layers) + 1L]] <- vl_chart(med_df) |>
-        vl_mark_point(filled = TRUE, size = 65) |>
+        vl_mark_point(filled = TRUE, size = 65, clip = TRUE) |>
         vl_encode(
           x = vl_q("x"), y = vl_q("y"),
           tooltip = list(vl_tooltip("label:N"), vl_tooltip("x:Q", format = ".3f", title = "Median"))
@@ -203,6 +207,7 @@ jg_prior_and_posterior <- function(x, prior_density, posterior_density,
   }
 
   main_chart <- vl_layer(layers) |> vl_properties(width = as.integer(width), height = as.integer(height))
+  if (!isTRUE(show_pizza) && !isTRUE(show_cri)) return(main_chart)
 
   sym <- jg_bf_symbol(bf_type, hypothesis)
   lines_text <- sprintf("%s = %s  (%s)", sym, jg_format_bf_text(bf10, bf_type, log_bf10 = log_bf10),
@@ -211,13 +216,14 @@ jg_prior_and_posterior <- function(x, prior_density, posterior_density,
     lines_text <- c(lines_text, sprintf("%s = %s", jg_bf_symbol("BF01", hypothesis),
                                         jg_format_bf_text(bf10, "BF01", log_bf10 = log_bf10)))
   }
-  if (!is.null(median)) {
+  if (isTRUE(show_cri) && !is.null(median)) {
+    mp <- as.character(median_prefix)[1L]
     if (!is.null(ci_lower) && !is.null(ci_upper)) {
       ci_pct <- as.integer(round(ci_level * 100))
-      lines_text <- c(lines_text, sprintf("median = %.3f, %d%% CI: [%.3f, %.3f]",
-                                          as.numeric(median), ci_pct, as.numeric(ci_lower), as.numeric(ci_upper)))
+      lines_text <- c(lines_text, sprintf("%s = %.3f, %d%% CI: [%.3f, %.3f]",
+                                          mp, as.numeric(median), ci_pct, as.numeric(ci_lower), as.numeric(ci_upper)))
     } else {
-      lines_text <- c(lines_text, sprintf("median = %.3f", as.numeric(median)))
+      lines_text <- c(lines_text, sprintf("%s = %.3f", mp, as.numeric(median)))
     }
   }
 
@@ -272,7 +278,7 @@ jg_bf_robustness <- function(rscale, bf10,
   y_scale <- if (plot_bf_type == "LogBF10") vl_scale(type = "linear") else vl_scale(type = "log")
 
   line <- vl_chart(curve_df) |>
-    vl_mark_line(strokeWidth = 2.0) |>
+    vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
     vl_encode(
       x = vl_q("rscale", title = "Cauchy prior width r"),
       y = vl_q("y", title = y_title, scale = y_scale),
@@ -286,8 +292,10 @@ jg_bf_robustness <- function(rscale, bf10,
   m_targets <- c(as.numeric(user_rscale), 1.0, sqrt(2.0))
   m_idx <- vapply(m_targets, function(tr) which.min(abs(r_arr - tr)), integer(1L))
   if (isTRUE(show_max_bf)) {
-    best_i <- which.max(if (!is.null(log_arr)) log_arr else bf_arr)
-    m_labels <- c(m_labels, sprintf("Max %s (r = %.3f)", jg_bf_symbol("BF10", hypothesis), r_arr[best_i]))
+    metric_arr <- if (!is.null(log_arr)) log_arr else bf_arr
+    best_i <- if (bf_type == "BF01") which.min(metric_arr) else which.max(metric_arr)
+    max_sym <- jg_bf_symbol(if (bf_type == "BF01") "BF01" else "BF10", hypothesis)
+    m_labels <- c(m_labels, sprintf("Max %s (r = %.3f)", max_sym, r_arr[best_i]))
     m_idx <- c(m_idx, best_i)
   }
 
@@ -298,7 +306,7 @@ jg_bf_robustness <- function(rscale, bf10,
     stringsAsFactors = FALSE
   )
   pts <- vl_chart(markers_df) |>
-    vl_mark_point(filled = TRUE, size = 90) |>
+    vl_mark_point(filled = TRUE, size = 90, clip = TRUE) |>
     vl_encode(
       x     = vl_q("rscale"),
       y     = vl_q("y"),
@@ -349,6 +357,7 @@ jg_bf_sequential <- function(n, bf10,
                              log_bf10 = NULL,
                              hypothesis = c("two-sided", "greater", "less"),
                              bf_type = c("BF10", "BF01", "LogBF10"),
+                             robustness_curves = NULL,
                              show_evidence_bands = TRUE,
                              show_pizza = TRUE,
                              width = 480L, height = 320L) {
@@ -372,29 +381,64 @@ jg_bf_sequential <- function(n, bf10,
     y_vals <- log_arr
   }
 
-  seq_df <- data.frame(n = n_arr, y = y_vals)
   y_title <- jg_bf_symbol(plot_bf_type, hypothesis)
   y_scale <- if (plot_bf_type == "LogBF10") vl_scale(type = "linear") else vl_scale(type = "log")
 
-  line <- vl_chart(seq_df) |>
-    vl_mark_line(point = length(n_arr) <= 80L, strokeWidth = 2.0) |>
-    vl_encode(
-      x = vl_q("n", title = "n"),
-      y = vl_q("y", title = y_title, scale = y_scale),
-      tooltip = list(
-        vl_tooltip("n:Q", title = "n"),
-        vl_tooltip("y:Q", format = ".3f", title = y_title)
+  all_y <- y_vals
+  all_n <- n_arr
+  if (!is.null(robustness_curves) && is.list(robustness_curves) && length(robustness_curves) > 0L) {
+    parts <- list(data.frame(n = n_arr, y = y_vals, prior = "User prior", stringsAsFactors = FALSE))
+    for (nm in names(robustness_curves)) {
+      rc <- robustness_curves[[nm]]
+      if (is.null(rc) || length(rc$n) < 1L) next
+      rc_n <- as.integer(rc$n)
+      rc_bf <- as.numeric(rc$bf10)
+      rc_lbf <- if (!is.null(rc$log_bf10)) as.numeric(rc$log_bf10) else NULL
+      rc_y <- vapply(seq_along(rc_bf), function(i) {
+        jg_bf_display_value(rc_bf[i], bf_type = plot_bf_type,
+                            log_bf10 = if (!is.null(rc_lbf)) rc_lbf[i] else NULL)
+      }, numeric(1L))
+      parts[[length(parts) + 1L]] <- data.frame(n = rc_n, y = rc_y, prior = nm, stringsAsFactors = FALSE)
+      all_y <- c(all_y, rc_y)
+      all_n <- c(all_n, rc_n)
+    }
+    seq_df <- do.call(rbind, parts)
+    line <- vl_chart(seq_df) |>
+      vl_mark_line(point = length(n_arr) <= 80L, strokeWidth = 2.0, clip = TRUE) |>
+      vl_encode(
+        x          = vl_q("n", title = "n"),
+        y          = vl_q("y", title = y_title, scale = y_scale),
+        color      = vl_n("prior", title = "Prior"),
+        strokeDash = vl_n("prior", title = "Prior"),
+        tooltip = list(
+          vl_tooltip("prior:N", title = "Prior"),
+          vl_tooltip("n:Q", title = "n"),
+          vl_tooltip("y:Q", format = ".3f", title = y_title)
+        )
       )
-    )
+  } else {
+    seq_df <- data.frame(n = n_arr, y = y_vals)
+    line <- vl_chart(seq_df) |>
+      vl_mark_line(point = length(n_arr) <= 80L, strokeWidth = 2.0, clip = TRUE) |>
+      vl_encode(
+        x = vl_q("n", title = "n"),
+        y = vl_q("y", title = y_title, scale = y_scale),
+        tooltip = list(
+          vl_tooltip("n:Q", title = "n"),
+          vl_tooltip("y:Q", format = ".3f", title = y_title)
+        )
+      )
+  }
 
   layers <- list(line)
   if (isTRUE(show_evidence_bands)) {
     null_y <- if (plot_bf_type == "LogBF10") 0.0 else 1.0
+    fin_y <- all_y[is.finite(all_y)]
     layers <- .add_jeffreys_layers(
       layers,
-      x_max = max(n_arr),
-      y_min = min(min(y_vals), null_y),
-      y_max = max(max(y_vals), null_y),
+      x_max = max(all_n),
+      y_min = min(min(fin_y), null_y),
+      y_max = max(max(fin_y), null_y),
       bf_type = plot_bf_type,
       hypothesis = hypothesis
     )
@@ -416,5 +460,5 @@ jg_bf_sequential <- function(n, bf10,
     bf10 = final_bf10, hypothesis = hypothesis, show_pizza = TRUE, width = width
   )
   vl_vconcat(header, main_chart, spacing = 6L) |>
-    vl_resolve_scale(color = "independent")
+    vl_resolve_scale(color = "independent", strokeDash = "independent")
 }

@@ -131,3 +131,118 @@ test_that("jg_boxplot builds full-width box, whisker caps, median rule, symmetri
   spec_j <- jg_boxplot(groups = grps, values = vals, show_box = TRUE, show_jitter = TRUE)
   expect_gte(length(spec_j$layer), 6L)
 })
+
+test_that("all promoted diagnostics, Likert, Pareto, Pie, SPLOM, and upgraded charts compile cleanly in VL6", {
+  set.seed(77)
+  x <- stats::rnorm(50)
+  y <- 0.7 * x + stats::rnorm(50, 0, 0.5)
+  z <- stats::rnorm(50, 5, 2)
+  rids <- seq.int(0L, 49L)
+
+  # 1. Upgraded Bayesian & Descriptives features
+  theta <- seq(0.01, 0.99, length.out = 50)
+  pp_binom <- jg_prior_and_posterior(
+    theta, rep(1, 50), 6 * theta * (1 - theta),
+    bf10 = 3.5, median = 0.52, ci_lower = 0.25, ci_upper = 0.78,
+    null_x = 0.5, median_prefix = "median \u03b8", parameter_label = "Proportion \u03b8"
+  )
+  pp_json <- jaspNg::jasp_to_json(vl_spec(pp_binom))
+  expect_true(grepl("Prior at 0.5", pp_json, fixed = TRUE))
+  expect_true(grepl("median \u03b8 = 0.520", pp_json, fixed = TRUE))
+
+  # show_pizza = FALSE must NOT error on jg_bf_robustness / jg_bf_sequential
+  rob_nopizza <- jg_bf_robustness(seq(0.1, 1.5, length.out = 10), seq(1, 5, length.out = 10), show_pizza = FALSE)
+  seq_nopizza <- jg_bf_sequential(1:10, seq(1, 5, length.out = 10), show_pizza = FALSE)
+  expect_true(!is.null(unclass(rob_nopizza)$layer))
+  expect_true(!is.null(unclass(seq_nopizza)$layer))
+
+  # selectable = FALSE omits _row_id cleanly across qq/raincloud/scatter/boxplot
+  expect_false(grepl("_row_id", jaspNg::jasp_to_json(vl_spec(jg_qq_plot(x, selectable = FALSE))), fixed = TRUE))
+  expect_false(grepl("_row_id", jaspNg::jasp_to_json(vl_spec(jg_raincloud(c(rep("Z", 25), rep("A", 25)), x, group_order = c("Z", "A"), color_palette = "colorblind", selectable = FALSE))), fixed = TRUE))
+  expect_false(grepl("_row_id", jaspNg::jasp_to_json(vl_spec(jg_scatter(x, y, selectable = FALSE))), fixed = TRUE))
+  expect_false(grepl("_row_id", jaspNg::jasp_to_json(vl_spec(jg_boxplot(c(rep("Z", 25), rep("A", 25)), x, group_order = c("Z", "A"), color_palette = "colorblindAlt", selectable = FALSE, show_jitter = TRUE))), fixed = TRUE))
+
+  # Default Q-Q y_label says "Standardized sample quantiles"
+  qq_def <- vl_spec(jg_qq_plot(x))
+  expect_equal(qq_def$layer[[1L]]$encoding$y$title, "Standardized sample quantiles")
+
+  # 2. All 10 promoted standard charts
+  specs <- list(
+    vl_spec(pp_binom),
+    vl_spec(rob_nopizza),
+    vl_spec(seq_nopizza),
+    vl_spec(jg_heatmap(c("A", "B"), c("X", "Y"), matrix(c(1.0, -0.45, -0.45, 1.0), 2, 2), value_label = "r", domain = c(-1, 1))),
+    vl_spec(jg_heatmap(c("s1", "s2"), c("m1", "m2"), matrix(c(0.1, 1.0, 3.5, 45.0), 2, 2), value_label = "BF10", log_scale = TRUE)),
+    vl_spec(jg_residuals_plot(x, y - 0.7 * x, row_ids = rids)),
+    vl_spec(jg_residuals_plot(x, y - 0.7 * x, selectable = FALSE)),
+    vl_spec(jg_roc_curve(c(0, 0.2, 0.6, 1), c(0, 0.72, 0.93, 1))),
+    vl_spec(jg_roc_curve(curves = list(M1 = list(x = c(0, 0.2, 1), y = c(0, 0.75, 1)), M2 = list(x = c(0, 0.3, 1), y = c(0, 0.85, 1))))),
+    vl_spec(jg_scree_plot(c(3.2, 1.4, 0.8, 0.4), simulated_eigenvalues = c(1.5, 1.2, 0.9, 0.6))),
+    vl_spec(jg_forest_plot(c("Intercept", "Age", "Treatment"), c(1.2, -0.35, 0.85), c(0.8, -0.6, 0.4), c(1.6, -0.1, 1.3), groups = c("Base", "Cov", "Fac"))),
+    vl_spec(jg_trace_plot(list(stats::rnorm(40, 0.5, 0.1), stats::rnorm(40, 0.5, 0.1)))),
+    vl_spec(jg_likert(c("Q1", "Q2"), c("SD", "D", "N", "A", "SA"), matrix(c(10, 15, 25, 30, 20, 5, 10, 20, 40, 25), nrow = 2, byrow = TRUE), color_palette = "colorblind")),
+    vl_spec(jg_pareto(c("Bug", "Feature", "Docs", "Other"), c(45, 30, 15, 10))),
+    vl_spec(jg_pie(c("A", "B", "C"), c(50, 30, 20), color_palette = "viridis")),
+    vl_spec(jg_correlation_matrix(data.frame(X = x, Y = y, Z = z))),
+    vl_spec(jg_boxplot(c(rep("Zebra", 25), rep("Alpha", 25)), x, group_order = c("Zebra", "Alpha"), color_palette = "colorblind", show_violin = TRUE, show_jitter = TRUE)),
+    vl_spec(jg_scatter(x, y, groups = c(rep("Z", 25), rep("A", 25)), group_order = c("Z", "A"), color_palette = "ggplot2", regression = TRUE, marginal = TRUE))
+  )
+
+  # Verify strict Node Vega-Lite v6 + Vega compile (0 errors / 0 warnings)
+  find_web_nm <- function(start) {
+    cur <- normalizePath(start, mustWork = FALSE)
+    for (i in seq_len(7L)) {
+      cand <- file.path(cur, "web", "node_modules")
+      if (dir.exists(cand)) return(cand)
+      parent <- dirname(cur)
+      if (identical(parent, cur)) break
+      cur <- parent
+    }
+    ""
+  }
+  web_nm <- find_web_nm(getwd())
+  node_bin <- Sys.which("node")
+  vl_dirs <- if (nzchar(web_nm)) {
+    c(
+      Sys.glob(file.path(web_nm, "*", "node_modules", "vega-lite")),
+      Sys.glob(file.path(web_nm, ".pnpm", "*", "node_modules", "vega-lite")),
+      file.path(web_nm, "vega-lite")
+    )
+  } else {
+    character(0)
+  }
+  vl_dirs <- vl_dirs[dir.exists(vl_dirs)]
+  if (nzchar(node_bin) && length(vl_dirs) > 0L) {
+    v6 <- vl_dirs[grepl("vega-lite@6", vl_dirs, fixed = TRUE)]
+    node_mods <- dirname(if (length(v6) > 0L) v6[1L] else vl_dirs[1L])
+    tf <- tempfile(fileext = ".json")
+    on.exit(unlink(tf), add = TRUE)
+    writeLines(jaspNg::jasp_to_json(I(specs)), tf, useBytes = TRUE)
+    js <- paste(
+      '(async () => {',
+      '  const fs = require("fs"), path = require("path"), { pathToFileURL } = require("url");',
+      '  const nm = process.env.NODE_PATH;',
+      '  const vl = await import(pathToFileURL(path.join(nm, "vega-lite/build/index.js")).href);',
+      '  const vm = await import(pathToFileURL(path.join(nm, "vega/build/vega.module.js")).href);',
+      '  const vega = vm.default && vm.default.parse ? vm.default : vm;',
+      '  const specs = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));',
+      '  let errs = 0, warns = 0;',
+      '  for (let i = 0; i < specs.length; i++) {',
+      '    const logger = { level: () => 4, warn: (...a) => { warns++; console.error("WARN", i, ...a); }, error: (...a) => { errs++; console.error("ERR", i, ...a); }, info: () => {}, debug: () => {} };',
+      '    const c = vl.compile(specs[i], { logger });',
+      '    vega.parse(c.spec);',
+      '  }',
+      '  console.log("VL6_OK:" + specs.length);',
+      '  if (errs > 0 || warns > 0) process.exit(1);',
+      '})();',
+      sep = "\n"
+    )
+    js_file <- tempfile(fileext = ".cjs")
+    on.exit(unlink(js_file), add = TRUE)
+    writeLines(js, js_file, useBytes = TRUE)
+    res <- system2(node_bin, c(js_file, tf), env = paste0("NODE_PATH=", node_mods), stdout = TRUE, stderr = TRUE)
+    status <- attr(res, "status") %||% 0L
+    expect_equal(status, 0L, info = paste(res, collapse = "\n"))
+    expect_true(any(grepl("VL6_OK:18", res, fixed = TRUE)), info = paste(res, collapse = "\n"))
+  }
+})

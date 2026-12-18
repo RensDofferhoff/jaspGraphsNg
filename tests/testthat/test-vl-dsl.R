@@ -43,3 +43,35 @@ test_that("vl_layer / vl_vconcat / vl_hconcat strip child $schema and support re
   expect_null(s$layer[[2L]][["$schema"]])
   expect_equal(s$resolve$scale$color, "independent")
 })
+
+test_that("vl_field wraps length-1 category sort arrays, supports scale = NULL, and guards text = vl_t()", {
+  # K=1 custom category sort MUST serialize as JSON array ["Class 1"], NOT scalar "Class 1"
+  ch_k1 <- vl_n("cls", sort = "Class 1")
+  j_k1 <- jaspNg::jasp_to_json(ch_k1)
+  expect_true(grepl('"sort":\\["Class 1"\\]', j_k1))
+
+  # Vega-Lite sort keywords stay unboxed scalars
+  expect_true(grepl('"sort":"ascending"', jaspNg::jasp_to_json(vl_n("cls", sort = "ascending"))))
+  expect_true(grepl('"sort":"-y"', jaspNg::jasp_to_json(vl_n("cls", sort = "-y"))))
+
+  # scale = NULL serializes as explicit "scale":null (needed for direct hex colors)
+  ch_sc <- vl_n("col", scale = NULL)
+  expect_true(grepl('"scale":null', jaspNg::jasp_to_json(ch_sc)))
+
+  # vl_text() produces nominal; vl_temporal() produces temporal
+  expect_equal(vl_text("lbl")$type, "nominal")
+  expect_equal(vl_temporal("dt")$type, "temporal")
+
+  # Guard against vl_t() / ":T" footgun inside vl_encode(text = ...)
+  d <- data.frame(x = 1:2, lbl = c("a", "b"))
+  expect_error(
+    vl_chart(d) |> vl_mark_text() |> vl_encode(x = vl_q("x"), text = vl_t("lbl")),
+    "vl_text\\(\\)"
+  )
+  expect_error(
+    vl_chart(d) |> vl_mark_text() |> vl_encode(x = vl_q("x"), text = "lbl:T"),
+    "vl_text\\(\\)"
+  )
+  ok_txt <- vl_chart(d) |> vl_mark_text() |> vl_encode(x = vl_q("x"), text = vl_text("lbl"))
+  expect_equal(unclass(ok_txt)$encoding$text$type, "nominal")
+})

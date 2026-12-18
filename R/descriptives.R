@@ -151,18 +151,39 @@ jg_bar_plot <- function(groups, estimates,
   vl_layer(bars, err) |> vl_properties(width = as.integer(width), height = as.integer(height))
 }
 
-#' Build JASP's Q-Q Plot of (standardized) residuals against standard normal quantiles.
+.order_groups <- function(obs_groups, group_order = NULL) {
+  obs_uniq <- unique(as.character(obs_groups))
+  if (is.null(group_order) || length(group_order) == 0L) return(obs_uniq)
+  ord <- as.character(group_order)
+  ord <- ord[ord %in% obs_uniq]
+  c(unique(ord), setdiff(obs_uniq, ord))
+}
+
+.make_group_color_enc <- function(unique_groups, color_palette = NULL, title = NULL, legend = NULL) {
+  pal <- jg_palette(color_palette)
+  sc <- if (!is.null(pal)) vl_scale(domain = unique_groups, range = pal) else NULL
+  args <- list(field = "group", sort = unique_groups)
+  if (!is.null(title)) args$title <- title
+  if (!is.null(sc)) args$scale <- sc
+  if (is.null(legend)) args["legend"] <- list(NULL) else args$legend <- legend
+  do.call(vl_n, args)
+}
+
+#' Build JASP's Q-Q Plot of (standardized) values/residuals against standard normal quantiles.
 #' Emits `_row_id` and `jasp_select` when `selectable = TRUE` for brushing/filtering in `@jasp/results-ui`.
 #' @export
 jg_qq_plot <- function(residuals,
                        row_ids = NULL,
                        x_label = "Theoretical Quantiles",
-                       y_label = "Standardized Residuals",
+                       y_label = NULL,
                        standardize = TRUE,
                        ci_level = NULL,
                        selectable = TRUE,
                        width = 440L, height = 320L) {
   x_label <- .decode_lbl(x_label)
+  if (is.null(y_label)) {
+    y_label <- if (isTRUE(standardize)) "Standardized sample quantiles" else "Sample quantiles"
+  }
   y_label <- .decode_lbl(y_label)
 
   vals <- as.numeric(residuals)
@@ -195,33 +216,40 @@ jg_qq_plot <- function(residuals,
   probs <- (seq_len(n) - a) / (n + 1.0 - 2.0 * a)
   theo <- stats::qnorm(probs)
 
-  pts_df <- data.frame(
-    `_row_id`   = rids_sorted,
-    theoretical = theo,
-    sample      = sample_sorted,
-    check.names = FALSE
-  )
+  pts_df <- if (isTRUE(selectable)) {
+    data.frame(
+      `_row_id`   = rids_sorted,
+      theoretical = theo,
+      sample      = sample_sorted,
+      check.names = FALSE
+    )
+  } else {
+    data.frame(
+      theoretical = theo,
+      sample      = sample_sorted,
+      check.names = FALSE
+    )
+  }
 
   lo <- min(min(theo), min(sample_sorted))
   hi <- max(max(theo), max(sample_sorted))
   ref_df <- data.frame(x = c(lo, hi), y = c(lo, hi))
 
   ref_line <- vl_chart(ref_df) |>
-    vl_mark_line(strokeDash = c(5, 4), strokeWidth = 1.5, opacity = 0.75) |>
+    vl_mark_line(strokeDash = c(5, 4), strokeWidth = 1.5, opacity = 0.75, clip = TRUE) |>
     vl_encode(
       x = vl_q("x", title = x_label, scale = vl_scale(zero = FALSE)),
       y = vl_q("y", title = y_label, scale = vl_scale(zero = FALSE))
     )
 
   tooltips <- list(
-    vl_tooltip("_row_id:Q", title = "Row"),
     vl_tooltip("theoretical:Q", format = ".3f", title = x_label),
     vl_tooltip("sample:Q", format = ".3f", title = y_label)
   )
-
   if (isTRUE(selectable)) {
+    tooltips <- c(list(vl_tooltip("_row_id:Q", title = "Row")), tooltips)
     pts <- vl_chart(pts_df) |>
-      vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.6) |>
+      vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.6, clip = TRUE) |>
       vl_encode(
         x       = vl_q("theoretical", title = x_label, scale = vl_scale(zero = FALSE)),
         y       = vl_q("sample", title = y_label, scale = vl_scale(zero = FALSE)),
@@ -232,7 +260,7 @@ jg_qq_plot <- function(residuals,
       vl_params(vl_select_points("jasp_select", fields = "_row_id", toggle = TRUE))
   } else {
     pts <- vl_chart(pts_df) |>
-      vl_mark_circle(size = 40, opacity = 0.75) |>
+      vl_mark_circle(size = 40, opacity = 0.75, clip = TRUE) |>
       vl_encode(
         x       = vl_q("theoretical", title = x_label, scale = vl_scale(zero = FALSE)),
         y       = vl_q("sample", title = y_label, scale = vl_scale(zero = FALSE)),
@@ -242,11 +270,14 @@ jg_qq_plot <- function(residuals,
 
   layers <- list()
   if (!is.null(ci_level) && is.numeric(ci_level) && ci_level > 0 && ci_level < 1) {
-    z_crit <- stats::qnorm(0.5 + 0.5 * ci_level)
-    se_vals <- sqrt(probs * (1.0 - probs) / n) / pmax(stats::dnorm(theo), 1e-12)
-    band_df <- data.frame(x = theo, lo = theo - z_crit * se_vals, hi = theo + z_crit * se_vals)
+    # Exact pointwise Beta order-statistic confidence bands matching jasp-graphs (Python)
+    k <- seq_len(n)
+    alpha_half <- (1.0 - as.numeric(ci_level)) / 2.0
+    lo_q <- stats::qnorm(stats::qbeta(alpha_half, k, n - k + 1.0))
+    hi_q <- stats::qnorm(stats::qbeta(1.0 - alpha_half, k, n - k + 1.0))
+    band_df <- data.frame(x = theo, lo = lo_q, hi = hi_q)
     layers[[length(layers) + 1L]] <- vl_chart(band_df) |>
-      vl_mark_area(opacity = 0.18) |>
+      vl_mark_area(opacity = 0.18, clip = TRUE) |>
       vl_encode(
         x  = vl_q("x", title = x_label, scale = vl_scale(zero = FALSE)),
         y  = vl_q("lo", title = y_label, scale = vl_scale(zero = FALSE)),
@@ -261,8 +292,10 @@ jg_qq_plot <- function(residuals,
 #' @export
 jg_raincloud <- function(groups, values,
                          row_ids = NULL,
+                         group_order = NULL,
                          group_label = "Group",
                          value_label = "Value",
+                         color_palette = NULL,
                          horizontal = FALSE,
                          show_density = TRUE,
                          show_box = TRUE,
@@ -274,6 +307,9 @@ jg_raincloud <- function(groups, values,
   value_label <- .decode_lbl(value_label)
 
   val_arr <- as.numeric(values)
+  if (is.null(group_order) && is.factor(groups)) {
+    group_order <- levels(groups)
+  }
   grp_vec <- as.character(groups)
   if (length(grp_vec) != length(val_arr) || length(val_arr) == 0L) {
     stop("groups and values must be non-empty and equal length", call. = FALSE)
@@ -291,7 +327,9 @@ jg_raincloud <- function(groups, values,
   rid_vec <- rid_vec[ok]
   if (length(val_arr) == 0L) stop("jg_raincloud requires at least one finite observation", call. = FALSE)
 
-  unique_groups <- unique(grp_vec)
+  unique_groups <- .order_groups(grp_vec, group_order)
+  grp_color_noleg <- .make_group_color_enc(unique_groups, color_palette = color_palette, legend = NULL)
+  grp_color_title <- .make_group_color_enc(unique_groups, color_palette = color_palette, title = group_label, legend = NULL)
   kde_parts <- list()
   box_parts <- list()
   pt_parts  <- list()
@@ -344,14 +382,24 @@ jg_raincloud <- function(groups, values,
 
       if (isTRUE(show_points)) {
         jit <- stats::runif(length(g_vals), -0.34, -0.10)
-        pt_parts[[length(pt_parts) + 1L]] <- data.frame(
-          `_row_id` = g_rids,
-          group     = rep(g_name, length(g_vals)),
-          value     = g_vals,
-          pos       = g_idx + jit,
-          check.names = FALSE,
-          stringsAsFactors = FALSE
-        )
+        if (isTRUE(selectable)) {
+          pt_parts[[length(pt_parts) + 1L]] <- data.frame(
+            `_row_id` = g_rids,
+            group     = rep(g_name, length(g_vals)),
+            value     = g_vals,
+            pos       = g_idx + jit,
+            check.names = FALSE,
+            stringsAsFactors = FALSE
+          )
+        } else {
+          pt_parts[[length(pt_parts) + 1L]] <- data.frame(
+            group     = rep(g_name, length(g_vals)),
+            value     = g_vals,
+            pos       = g_idx + jit,
+            check.names = FALSE,
+            stringsAsFactors = FALSE
+          )
+        }
       }
     }
   })
@@ -368,17 +416,17 @@ jg_raincloud <- function(groups, values,
 
   build_pts <- function(pt_df, x_enc, y_enc) {
     tooltips <- list(
-      vl_tooltip("_row_id:Q", title = "Row"),
       vl_tooltip("group:N", title = group_label),
       vl_tooltip("value:Q", format = ".3f", title = value_label)
     )
     if (isTRUE(selectable)) {
+      tooltips <- c(list(vl_tooltip("_row_id:Q", title = "Row")), tooltips)
       vl_chart(pt_df) |>
-        vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.6) |>
+        vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.6, clip = TRUE) |>
         vl_encode(
           x       = x_enc,
           y       = y_enc,
-          color   = vl_n("group", legend = NULL),
+          color   = grp_color_noleg,
           opacity = vl_cond("jasp_select", 0.90, 0.25),
           size    = vl_cond("jasp_select", 52, 28),
           tooltip = tooltips
@@ -386,8 +434,8 @@ jg_raincloud <- function(groups, values,
         vl_params(vl_select_points("jasp_select", fields = "_row_id", toggle = TRUE))
     } else {
       vl_chart(pt_df) |>
-        vl_mark_circle(size = 28, opacity = 0.55) |>
-        vl_encode(x = x_enc, y = y_enc, color = vl_n("group", legend = NULL), tooltip = tooltips)
+        vl_mark_circle(size = 28, opacity = 0.55, clip = TRUE) |>
+        vl_encode(x = x_enc, y = y_enc, color = grp_color_noleg, tooltip = tooltips)
     }
   }
 
@@ -397,12 +445,12 @@ jg_raincloud <- function(groups, values,
     if (length(kde_parts) > 0L) {
       kde_df <- do.call(rbind, kde_parts)
       layers[[length(layers) + 1L]] <- vl_chart(kde_df) |>
-        vl_mark_area(opacity = 0.45, interpolate = "monotone") |>
+        vl_mark_area(opacity = 0.45, interpolate = "monotone", clip = TRUE) |>
         vl_encode(
           x     = vl_q("value", title = value_label, scale = vl_scale(zero = FALSE)),
           y     = vl_q("pos_base", axis = grp_axis, scale = grp_scale),
           y2    = vl_q("pos_top"),
-          color = vl_n("group", title = group_label, legend = NULL)
+          color = grp_color_title
         )
       axis_attached <- TRUE
     }
@@ -413,12 +461,12 @@ jg_raincloud <- function(groups, values,
       axis_attached <- TRUE
       layers[[length(layers) + 1L]] <- vl_chart(box_df) |>
         vl_mark_rule(strokeWidth = 1.5) |>
-        vl_encode(x = bx, x2 = vl_q("w_hi"), y = by, color = vl_n("group", legend = NULL))
+        vl_encode(x = bx, x2 = vl_q("w_hi"), y = by, color = grp_color_noleg)
       layers[[length(layers) + 1L]] <- vl_chart(box_df) |>
         vl_mark_rect(opacity = 0.8, strokeWidth = 1.0) |>
         vl_encode(
           x  = vl_q("q1"), x2 = vl_q("q3"), y = vl_q("pos_lo"), y2 = vl_q("pos_hi"),
-          color = vl_n("group", legend = NULL),
+          color = grp_color_noleg,
           tooltip = list(
             vl_tooltip("group:N", title = group_label),
             vl_tooltip("q1:Q", format = ".3f", title = "Q1"),
@@ -440,12 +488,12 @@ jg_raincloud <- function(groups, values,
     if (length(kde_parts) > 0L) {
       kde_df <- do.call(rbind, kde_parts)
       layers[[length(layers) + 1L]] <- vl_chart(kde_df) |>
-        vl_mark_area(opacity = 0.45, orient = "horizontal", interpolate = "monotone") |>
+        vl_mark_area(opacity = 0.45, orient = "horizontal", interpolate = "monotone", clip = TRUE) |>
         vl_encode(
           x     = vl_q("pos_base", axis = grp_axis, scale = grp_scale),
           x2    = vl_q("pos_top"),
           y     = vl_q("value", title = value_label, scale = vl_scale(zero = FALSE)),
-          color = vl_n("group", title = group_label, legend = NULL)
+          color = grp_color_title
         )
       axis_attached <- TRUE
     }
@@ -456,12 +504,12 @@ jg_raincloud <- function(groups, values,
       axis_attached <- TRUE
       layers[[length(layers) + 1L]] <- vl_chart(box_df) |>
         vl_mark_rule(strokeWidth = 1.5) |>
-        vl_encode(x = bx, y = by, y2 = vl_q("w_hi"), color = vl_n("group", legend = NULL))
+        vl_encode(x = bx, y = by, y2 = vl_q("w_hi"), color = grp_color_noleg)
       layers[[length(layers) + 1L]] <- vl_chart(box_df) |>
         vl_mark_rect(opacity = 0.8, strokeWidth = 1.0) |>
         vl_encode(
           x = vl_q("pos_lo"), x2 = vl_q("pos_hi"), y = vl_q("q1"), y2 = vl_q("q3"),
-          color = vl_n("group", legend = NULL),
+          color = grp_color_noleg,
           tooltip = list(
             vl_tooltip("group:N", title = group_label),
             vl_tooltip("q1:Q", format = ".3f", title = "Q1"),
@@ -491,6 +539,8 @@ jg_raincloud <- function(groups, values,
 jg_scatter <- function(x, y,
                        row_ids = NULL,
                        groups = NULL,
+                       group_order = NULL,
+                       color_palette = NULL,
                        x_label = "X",
                        y_label = "Y",
                        group_label = "Group",
@@ -529,6 +579,9 @@ jg_scatter <- function(x, y,
     rids <- seq.int(0L, length.out = length(x_arr))
   }
   has_grp <- !is.null(groups)
+  if (has_grp && is.null(group_order) && is.factor(groups)) {
+    group_order <- levels(groups)
+  }
   grp_vals <- if (has_grp) as.character(groups) else NULL
   if (has_grp && length(grp_vals) != length(x_arr)) {
     stop("groups must match x and y length", call. = FALSE)
@@ -548,19 +601,25 @@ jg_scatter <- function(x, y,
   x_scale <- vl_scale(domain = x_dom, zero = FALSE)
   y_scale <- vl_scale(domain = y_dom, zero = FALSE)
 
-  unique_groups <- if (has_grp) unique(grp_vals[ok]) else character(0)
+  unique_groups <- if (has_grp) .order_groups(grp_vals[ok], group_order) else character(0)
   make_color_enc <- function() {
     if (!has_grp) return(NULL)
     leg <- if (isTRUE(show_legend)) vl_legend(title = group_label) else NULL
-    vl_n("group", title = group_label, sort = unique_groups, legend = leg)
+    .make_group_color_enc(unique_groups, color_palette = color_palette, title = group_label, legend = leg)
   }
 
-  df <- data.frame(`_row_id` = rids_clean, x = x_clean, y = y_clean, check.names = FALSE)
+  df <- if (isTRUE(selectable)) {
+    data.frame(`_row_id` = rids_clean, x = x_clean, y = y_clean, check.names = FALSE)
+  } else {
+    data.frame(x = x_clean, y = y_clean, check.names = FALSE)
+  }
   tooltips <- list(
-    vl_tooltip("_row_id:Q", title = "Row"),
     vl_tooltip("x:Q", format = ".3f", title = x_label),
     vl_tooltip("y:Q", format = ".3f", title = y_label)
   )
+  if (isTRUE(selectable)) {
+    tooltips <- c(list(vl_tooltip("_row_id:Q", title = "Row")), tooltips)
+  }
   enc_args <- list(
     x       = vl_q("x", title = x_label, scale = x_scale),
     y       = vl_q("y", title = y_label, scale = y_scale),
@@ -569,14 +628,18 @@ jg_scatter <- function(x, y,
   if (has_grp) {
     df$group <- grp_vals[ok]
     enc_args$color <- make_color_enc()
-    enc_args$tooltip <- c(list(tooltips[[1L]], vl_tooltip("group:N", title = group_label)), tooltips[2:3])
+    if (isTRUE(selectable)) {
+      enc_args$tooltip <- c(list(tooltips[[1L]], vl_tooltip("group:N", title = group_label)), tooltips[2:3])
+    } else {
+      enc_args$tooltip <- c(list(vl_tooltip("group:N", title = group_label)), tooltips)
+    }
   }
   if (isTRUE(selectable)) {
     enc_args$opacity <- vl_cond("jasp_select", 0.85, 0.22)
     enc_args$size    <- vl_cond("jasp_select", 64, 34)
   }
 
-  pts <- do.call(vl_encode, c(list(vl_chart(df) |> vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.6)), enc_args))
+  pts <- do.call(vl_encode, c(list(vl_chart(df) |> vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.6, clip = TRUE)), enc_args))
   if (isTRUE(selectable)) {
     pts <- pts |> vl_params(vl_select_points("jasp_select", fields = "_row_id", toggle = TRUE))
   }
@@ -845,7 +908,7 @@ jg_histogram <- function(values,
     d <- stats::density(x, n = 256L)
     dens_df <- data.frame(x = as.numeric(d$x), y = as.numeric(d$y))
     layers[[length(layers) + 1L]] <- vl_chart(dens_df) |>
-      vl_mark_line(strokeWidth = 2.0) |>
+      vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
       vl_encode(
         x = vl_q("x", title = x_label),
         y = vl_q("y", title = y_title),
@@ -875,6 +938,7 @@ jg_histogram <- function(values,
 jg_boxplot <- function(groups,
                        values,
                        row_ids = NULL,
+                       group_order = NULL,
                        group_label = "Total",
                        value_label = "Value",
                        show_box = TRUE,
@@ -882,6 +946,7 @@ jg_boxplot <- function(groups,
                        show_jitter = FALSE,
                        label_outliers = FALSE,
                        use_color_palette = FALSE,
+                       color_palette = NULL,
                        quantiles_type = 7L,
                        selectable = TRUE,
                        width = 460L,
@@ -889,7 +954,12 @@ jg_boxplot <- function(groups,
   if (!isTRUE(show_box) && !isTRUE(show_violin) && !isTRUE(show_jitter)) {
     stop("jg_boxplot requires at least one of show_box, show_violin, or show_jitter.", call. = FALSE)
   }
+  group_label <- .decode_lbl(group_label)
+  value_label <- .decode_lbl(value_label)
   val_arr <- as.numeric(values)
+  if (is.null(group_order) && is.factor(groups)) {
+    group_order <- levels(groups)
+  }
   grp_arr <- as.character(groups)
   rid_arr <- if (!is.null(row_ids)) as.integer(row_ids) else seq.int(0L, length(val_arr) - 1L)
   ok <- is.finite(val_arr) & !is.na(grp_arr)
@@ -898,7 +968,7 @@ jg_boxplot <- function(groups,
   rid_arr <- rid_arr[ok]
   if (length(val_arr) == 0L) stop("No finite observations available for jg_boxplot.", call. = FALSE)
 
-  unique_groups <- unique(grp_arr)
+  unique_groups <- .order_groups(grp_arr, group_order)
   n_grps <- length(unique_groups)
   box_half_w <- if (n_grps > 1L) 0.16 else 0.12
   vio_half_w <- if (n_grps > 1L) 0.34 else 0.24
@@ -968,15 +1038,26 @@ jg_boxplot <- function(groups,
           out_v <- out_v[keep]
           out_r <- out_r[keep]
         }
-        outlier_parts[[length(outlier_parts) + 1L]] <- data.frame(
-          `_row_id` = as.integer(out_r),
-          group     = rep(g_name, length(out_v)),
-          x         = rep(g_idx, length(out_v)),
-          value     = as.numeric(out_v),
-          label     = as.character(as.integer(out_r) + 1L),
-          check.names = FALSE,
-          stringsAsFactors = FALSE
-        )
+        outlier_parts[[length(outlier_parts) + 1L]] <- if (isTRUE(selectable)) {
+          data.frame(
+            `_row_id` = as.integer(out_r),
+            group     = rep(g_name, length(out_v)),
+            x         = rep(g_idx, length(out_v)),
+            value     = as.numeric(out_v),
+            label     = as.character(as.integer(out_r) + 1L),
+            check.names = FALSE,
+            stringsAsFactors = FALSE
+          )
+        } else {
+          data.frame(
+            group     = rep(g_name, length(out_v)),
+            x         = rep(g_idx, length(out_v)),
+            value     = as.numeric(out_v),
+            label     = as.character(as.integer(out_r) + 1L),
+            check.names = FALSE,
+            stringsAsFactors = FALSE
+          )
+        }
         if (isTRUE(label_outliers)) {
           lbl_v <- out_v; lbl_r <- out_r
           if (length(lbl_v) > max_outlier_labels) {
@@ -994,14 +1075,24 @@ jg_boxplot <- function(groups,
 
       if (isTRUE(show_jitter)) {
         jit <- stats::runif(length(gv), -0.10, 0.10)
-        jitter_parts[[length(jitter_parts) + 1L]] <- data.frame(
-          `_row_id` = as.integer(gr),
-          group     = rep(g_name, length(gv)),
-          x         = g_idx + jit,
-          value     = as.numeric(gv),
-          check.names = FALSE,
-          stringsAsFactors = FALSE
-        )
+        jitter_parts[[length(jitter_parts) + 1L]] <- if (isTRUE(selectable)) {
+          data.frame(
+            `_row_id` = as.integer(gr),
+            group     = rep(g_name, length(gv)),
+            x         = g_idx + jit,
+            value     = as.numeric(gv),
+            check.names = FALSE,
+            stringsAsFactors = FALSE
+          )
+        } else {
+          data.frame(
+            group     = rep(g_name, length(gv)),
+            x         = g_idx + jit,
+            value     = as.numeric(gv),
+            check.names = FALSE,
+            stringsAsFactors = FALSE
+          )
+        }
       }
     }
   })
@@ -1028,12 +1119,17 @@ jg_boxplot <- function(groups,
     }
   }
   enc_y <- function(field) vl_q(field, title = value_label, scale = y_scale)
-  color_enc <- if (isTRUE(use_color_palette)) vl_n("group", legend = NULL) else vl_value("#94a3b8")
+  use_pal <- isTRUE(use_color_palette) || !is.null(jg_palette(color_palette))
+  color_enc <- if (use_pal) {
+    .make_group_color_enc(unique_groups, color_palette = color_palette, legend = NULL)
+  } else {
+    vl_value("#94a3b8")
+  }
 
   if (length(violin_parts) > 0L) {
     vdf <- do.call(rbind, violin_parts)
     layers[[length(layers) + 1L]] <- vl_chart(vdf) |>
-      vl_mark_area(orient = "horizontal", opacity = 0.38, stroke = "#334155", strokeWidth = 1.0) |>
+      vl_mark_area(orient = "horizontal", opacity = 0.38, stroke = "#334155", strokeWidth = 1.0, clip = TRUE) |>
       vl_encode(
         x      = enc_x("x_lo"),
         x2     = vl_field("x_hi"),
@@ -1081,15 +1177,17 @@ jg_boxplot <- function(groups,
 
   # Interactive points: jitter points if enabled, else outlier dots
   pt_tooltips <- list(
-    vl_tooltip("_row_id:Q", title = "Row"),
     vl_tooltip("group:N", title = group_label),
     vl_tooltip("value:Q", format = ".3f", title = value_label)
   )
+  if (isTRUE(selectable)) {
+    pt_tooltips <- c(list(vl_tooltip("_row_id:Q", title = "Row")), pt_tooltips)
+  }
   if (length(jitter_parts) > 0L) {
     jdf <- do.call(rbind, jitter_parts)
     if (isTRUE(selectable)) {
       layers[[length(layers) + 1L]] <- vl_chart(jdf) |>
-        vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.6) |>
+        vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.6, clip = TRUE) |>
         vl_encode(
           x       = enc_x("x"),
           y       = enc_y("value"),
@@ -1101,14 +1199,14 @@ jg_boxplot <- function(groups,
         vl_params(vl_select_points("jasp_select", fields = "_row_id", toggle = TRUE))
     } else {
       layers[[length(layers) + 1L]] <- vl_chart(jdf) |>
-        vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.6, size = 34, opacity = 0.65) |>
+        vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.6, size = 34, opacity = 0.65, clip = TRUE) |>
         vl_encode(x = enc_x("x"), y = enc_y("value"), color = color_enc, tooltip = pt_tooltips)
     }
   } else if (isTRUE(show_box) && length(outlier_parts) > 0L) {
     odf <- do.call(rbind, outlier_parts)
     if (isTRUE(selectable)) {
       layers[[length(layers) + 1L]] <- vl_chart(odf) |>
-        vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.8) |>
+        vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.8, clip = TRUE) |>
         vl_encode(
           x       = enc_x("x"),
           y       = enc_y("value"),
@@ -1120,7 +1218,7 @@ jg_boxplot <- function(groups,
         vl_params(vl_select_points("jasp_select", fields = "_row_id", toggle = TRUE))
     } else {
       layers[[length(layers) + 1L]] <- vl_chart(odf) |>
-        vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.8, size = 46, opacity = 0.85) |>
+        vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.8, size = 46, opacity = 0.85, clip = TRUE) |>
         vl_encode(x = enc_x("x"), y = enc_y("value"), color = color_enc, tooltip = pt_tooltips)
     }
   }

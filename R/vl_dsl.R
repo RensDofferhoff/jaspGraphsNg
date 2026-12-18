@@ -19,6 +19,12 @@
   I(as.list(x))
 }
 
+#' Escape special Vega-Lite field path characters (`.`, `[`, `]`, `\`) in column names.
+#' @export
+vl_escape_field <- function(name) {
+  gsub("([\\\\.\\[\\]])", "\\\\\\1", as.character(name)[1L], perl = TRUE)
+}
+
 .wrap_spec <- function(spec) {
   if (is.null(spec[["$schema"]])) {
     spec <- c(list(`$schema` = .VL_SCHEMA_V6), spec)
@@ -138,10 +144,17 @@ vl_legend <- function(title = NULL, orient = NULL, ...) {
   list(field = field, type = type)
 }
 
+.is_vl_sort_keyword <- function(s) {
+  if (inherits(s, "AsIs")) return(FALSE)
+  is.character(s) && length(s) == 1L && !is.na(s) &&
+    (s %in% c("ascending", "descending") ||
+     grepl("^-?(x|y|color|fill|stroke|size|shape|opacity|theta|radius|xOffset|yOffset)$", s, perl = TRUE))
+}
+
 #' Build a Vega-Lite field encoding channel (supports `"col:Q"` shorthand + explicit `NULL` axis/legend/stack/title!).
 #' @export
 vl_field <- function(field, type = NULL, title = waiver(), axis = waiver(),
-                     scale = NULL, legend = waiver(), sort = NULL,
+                     scale = waiver(), legend = waiver(), sort = NULL,
                      stack = waiver(), format = NULL, aggregate = NULL,
                      bin = NULL, ...) {
   parsed <- .parse_shorthand_field(field, type)
@@ -154,12 +167,20 @@ vl_field <- function(field, type = NULL, title = waiver(), axis = waiver(),
   if (!inherits(axis, "jasp_vl_waiver")) {
     if (is.null(axis)) ch["axis"] <- list(NULL) else ch$axis <- axis
   }
-  if (!is.null(scale)) ch$scale <- scale
+  if (!inherits(scale, "jasp_vl_waiver")) {
+    if (is.null(scale)) ch["scale"] <- list(NULL) else ch$scale <- scale
+  }
   if (!inherits(legend, "jasp_vl_waiver")) {
     if (is.null(legend)) ch["legend"] <- list(NULL) else ch$legend <- legend
   }
   if (!is.null(sort)) {
-    ch$sort <- if (length(sort) > 1L || is.list(sort)) .as_json_array(sort) else sort
+    if (is.list(sort) && !is.null(names(sort)) && !inherits(sort, "AsIs")) {
+      ch$sort <- sort
+    } else if (.is_vl_sort_keyword(sort)) {
+      ch$sort <- sort
+    } else {
+      ch$sort <- .as_json_array(sort)
+    }
   }
   if (!inherits(stack, "jasp_vl_waiver")) {
     if (is.null(stack)) ch["stack"] <- list(NULL) else ch$stack <- stack
@@ -189,7 +210,15 @@ vl_n <- function(field, ...) vl_field(field, type = "nominal", ...)
 #' @export
 vl_o <- function(field, ...) vl_field(field, type = "ordinal", ...)
 
-#' Temporal field encoding helper.
+#' Text label field encoding helper (nominal string channel; use for `vl_encode(text = ...)`).
+#' @export
+vl_text <- function(field, ...) vl_field(field, type = "nominal", ...)
+
+#' Temporal field encoding helper (date/time axis). Prefer `vl_temporal()` over `vl_t()` for clarity.
+#' @export
+vl_temporal <- function(field, ...) vl_field(field, type = "temporal", ...)
+
+#' Temporal field encoding helper (alias of `vl_temporal()`; NOT for text labels — use `vl_text()` or `vl_n()`).
 #' @export
 vl_t <- function(field, ...) vl_field(field, type = "temporal", ...)
 
@@ -247,8 +276,21 @@ vl_encode <- function(chart, ...) {
         enc[[nm]] <- val
       }
     } else if (is.character(val) && length(val) == 1L) {
-      enc[[nm]] <- vl_field(val)
+      ch <- vl_field(val)
+      if (identical(nm, "text") && identical(ch$type, "temporal")) {
+        stop(
+          "vl_encode(text = ...): received type='temporal' (e.g. ':T' or vl_t()). Use vl_text() or vl_n() for text labels.",
+          call. = FALSE
+        )
+      }
+      enc[[nm]] <- ch
     } else {
+      if (identical(nm, "text") && is.list(val) && identical(val$type, "temporal")) {
+        stop(
+          "vl_encode(text = ...): received type='temporal' (likely from vl_t()). Use vl_text() or vl_n() for text labels; use vl_temporal() only for date/time axes.",
+          call. = FALSE
+        )
+      }
       enc[[nm]] <- val
     }
   }
