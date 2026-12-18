@@ -1,6 +1,9 @@
 # jaspGraphsNg
 
-Pure-R, zero-JavaScript Vega-Lite v6 chart DSL (`vl_*`) and canonical theme-free JASP statistical plots (`jg_*`) for NEO JASP (`neo-v2` results and `@jasp/results-ui`).
+Pure-R, zero-JavaScript Vega-Lite v6 chart DSL (`vl_*`) and 21 canonical theme-free JASP statistical plots (`jg_*`) for NEO JASP (`neo-v2` results and `@jasp/results-ui`).
+
+- **Documentation:** Read the **[R NG Plotting Guide](docs/PLOTTING_GUIDE.md)** for the plot architecture, full 21-chart catalog, `vl_*` pipe DSL cookbook, and Level 2 custom SVG/PNG examples.
+- **Companion SDK:** [`RensDofferhoff/jaspNg`](https://github.com/RensDofferhoff/jaspNg) ([R NG Quickstart](https://github.com/RensDofferhoff/jaspNg/blob/main/docs/QUICKSTART.md)).
 
 ## Highlights
 - **Theme-free Vega-Lite v6 JSON specs:** All APA / Dark theming, interactive Plot Editor controls (ranges, custom ticks, significant/decimal digits, tick rotation, eliding/truncation, reference lines in <16 ms), and point selection → Exclude/Subset filters happen automatically in the NEO JASP frontend.
@@ -10,7 +13,7 @@ Pure-R, zero-JavaScript Vega-Lite v6 chart DSL (`vl_*`) and canonical theme-free
   - Diagnostics & model evaluation: `jg_heatmap()`, `jg_residuals_plot()`, `jg_roc_curve()`, `jg_scree_plot()`, `jg_forest_plot()`, `jg_trace_plot()`.
   - Bayesian: `jg_prior_and_posterior()`, `jg_bf_robustness()`, `jg_bf_sequential()`, `jg_bf_pizza()`, plus Jeffreys evidence helpers.
 - **Thin pipe-friendly Vega-Lite v6 builder (`vl_*`):** 1:1 sugar over Vega-Lite JSON (`vl_chart()`, `vl_mark_*()`, `vl_encode()`, `vl_escape_field()`, `vl_q()`, `vl_n()`, `vl_o()`, `vl_t()`, `vl_temporal()`, `vl_text()`, `vl_layer()`, `vl_hconcat()`, `vl_vconcat()`, etc.). Plain R lists and `vegawidget::as_vegaspec()` specs are also accepted directly by `report$plot()`.
-- **Level 2 escape hatch:** `jg_render_custom_svg()` / `jg_render_custom_png()` for specialized `ggplot2` / base-R plots (e.g., SEM path diagrams, network graphs).
+- **Level 2 escape hatch:** `jg_render_custom_plot(..., format = c("svg", "png"))` for specialized `ggplot2` / base-R plots (e.g., SEM path diagrams, network graphs).
 
 ## Installation
 
