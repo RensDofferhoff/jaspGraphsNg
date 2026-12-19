@@ -835,7 +835,7 @@ jg_correlation_matrix <- function(data,
             vl_encode(text = vl_text("t")) |>
             vl_properties(width = as.integer(width), height = as.integer(height))
         } else {
-          nb <- max(2L, as.integer(grDevices::nclass.Sturges(clean)))
+          nb <- .auto_hist_bins(clean)
           edges <- seq(min(clean), max(clean), length.out = nb + 1L)
           h <- graphics::hist(clean, breaks = edges, plot = FALSE)
           y_h <- if (isTRUE(show_density)) as.numeric(h$density) else as.numeric(h$counts)
@@ -848,7 +848,7 @@ jg_correlation_matrix <- function(data,
               y  = vl_q("y", title = y_title)
             )
           if (isTRUE(show_density)) {
-            d <- stats::density(clean, n = 80L)
+            d <- stats::density(clean, n = 80L, from = edges[1L], to = edges[length(edges)])
             kdf <- data.frame(x = as.numeric(d$x), y = as.numeric(d$y))
             kl <- vl_chart(kdf) |>
               vl_mark_line(strokeWidth = 1.8, clip = TRUE) |>

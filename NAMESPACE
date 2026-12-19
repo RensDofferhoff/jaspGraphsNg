@@ -67,6 +67,8 @@ export(jg_likert)
 export(jg_pareto)
 export(jg_pie)
 export(jg_correlation_matrix)
+export(jg_multi_series_interval)
+export(jg_frequency_bar)
 
 # Standard diagnostic & model-evaluation charts
 export(jg_heatmap)
@@ -81,6 +83,7 @@ export(jg_bf_pizza)
 export(jg_prior_and_posterior)
 export(jg_bf_robustness)
 export(jg_bf_sequential)
+export(jg_marginal_posterior)
 
 # Level 2 custom plot escape hatch
 export(jg_render_custom_plot)

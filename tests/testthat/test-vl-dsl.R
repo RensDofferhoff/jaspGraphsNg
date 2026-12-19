@@ -74,4 +74,10 @@ test_that("vl_field wraps length-1 category sort arrays, supports scale = NULL, 
   )
   ok_txt <- vl_chart(d) |> vl_mark_text() |> vl_encode(x = vl_q("x"), text = vl_text("lbl"))
   expect_equal(unclass(ok_txt)$encoding$text$type, "nominal")
+
+  # Explicit NULL for sort/bin/aggregate/axis title serializes as JSON null (not omitted)
+  ch_null <- vl_n("lbl", sort = NULL, axis = vl_axis(title = NULL))
+  ch_json <- jaspNg::jasp_to_json(ch_null)
+  expect_true(grepl('"sort":null', ch_json, fixed = TRUE))
+  expect_true(grepl('"title":null', ch_json, fixed = TRUE))
 })

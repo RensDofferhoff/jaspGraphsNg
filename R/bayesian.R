@@ -462,3 +462,98 @@ jg_bf_sequential <- function(n, bf10,
   vl_vconcat(header, main_chart, spacing = 6L) |>
     vl_resolve_scale(color = "independent", strokeDash = "independent")
 }
+
+#' Build a theme-free marginal / model-averaged posterior density chart with CrI bar & point estimate.
+#' 1:1 parity with Python `jasp_graphs.marginal_posterior`.
+#' @export
+jg_marginal_posterior <- function(x, density,
+                                  point_estimate = NULL,
+                                  point_label = "Median",
+                                  ci_lower = NULL,
+                                  ci_upper = NULL,
+                                  ci_level = 0.95,
+                                  zero_line = TRUE,
+                                  reference_value = 0.0,
+                                  parameter_label = "Parameter",
+                                  y_label = "Posterior Density",
+                                  x_domain = NULL,
+                                  width = 460L, height = 300L) {
+  x_arr <- as.numeric(x)
+  d_arr <- as.numeric(density)
+  if (length(x_arr) != length(d_arr) || length(x_arr) < 2L) {
+    stop("x and density must be equal length with >= 2 points", call. = FALSE)
+  }
+  ok <- is.finite(x_arr) & is.finite(d_arr)
+  x_arr <- x_arr[ok]
+  d_arr <- d_arr[ok]
+  if (length(x_arr) < 2L) stop("jg_marginal_posterior requires at least 2 finite points", call. = FALSE)
+
+  parameter_label <- .decode_lbl(parameter_label)
+  y_label <- .decode_lbl(y_label)
+  point_label <- .decode_lbl(point_label)
+
+  peak_y <- max(d_arr)
+  if (!is.finite(peak_y) || peak_y <= 0) peak_y <- 1.0
+
+  x_scale <- if (!is.null(x_domain) && length(x_domain) == 2L) {
+    vl_scale(domain = as.numeric(x_domain), zero = FALSE)
+  } else {
+    vl_scale(zero = FALSE)
+  }
+  x_enc <- vl_q("x", title = parameter_label, scale = x_scale)
+  y_enc <- vl_q("density", title = y_label, scale = vl_scale(zero = TRUE))
+
+  df <- data.frame(x = x_arr, density = d_arr)
+  layers <- list(
+    vl_chart(df) |>
+      vl_mark_area(opacity = 0.28, clip = TRUE) |>
+      vl_encode(x = x_enc, y = y_enc),
+    vl_chart(df) |>
+      vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
+      vl_encode(
+        x = x_enc,
+        y = y_enc,
+        tooltip = list(
+          vl_tooltip("x:Q", format = ".4f", title = parameter_label),
+          vl_tooltip("density:Q", format = ".4f", title = y_label)
+        )
+      )
+  )
+
+  if (isTRUE(zero_line) && is.finite(as.numeric(reference_value)[1L])) {
+    layers[[length(layers) + 1L]] <- vl_chart(data.frame(x = as.numeric(reference_value)[1L])) |>
+      vl_mark_rule(strokeDash = c(5, 4), opacity = 0.65, strokeWidth = 1.2, clip = TRUE) |>
+      vl_encode(x = vl_q("x", scale = x_scale))
+  }
+
+  ci_y <- peak_y * 1.06
+  ci_pct <- if (ci_level <= 1.0) as.integer(round(ci_level * 100)) else as.integer(round(ci_level))
+  if (!is.null(ci_lower) && !is.null(ci_upper) &&
+      is.finite(as.numeric(ci_lower)[1L]) && is.finite(as.numeric(ci_upper)[1L])) {
+    ci_df <- data.frame(x = as.numeric(ci_lower)[1L], x2 = as.numeric(ci_upper)[1L], y = ci_y)
+    layers[[length(layers) + 1L]] <- vl_chart(ci_df) |>
+      vl_mark_rule(strokeWidth = 2.2, clip = TRUE) |>
+      vl_encode(
+        x  = vl_q("x", scale = x_scale),
+        x2 = vl_field("x2"),
+        y  = vl_q("y"),
+        tooltip = list(
+          vl_tooltip("x:Q", format = ".4f", title = sprintf("%d%% CrI Lower", ci_pct)),
+          vl_tooltip("x2:Q", format = ".4f", title = sprintf("%d%% CrI Upper", ci_pct))
+        )
+      )
+  }
+
+  if (!is.null(point_estimate) && is.finite(as.numeric(point_estimate)[1L])) {
+    pt_df <- data.frame(x = as.numeric(point_estimate)[1L], y = ci_y)
+    layers[[length(layers) + 1L]] <- vl_chart(pt_df) |>
+      vl_mark_point(filled = TRUE, size = 75, clip = TRUE) |>
+      vl_encode(
+        x = vl_q("x", scale = x_scale),
+        y = vl_q("y"),
+        tooltip = list(vl_tooltip("x:Q", format = ".4f", title = point_label))
+      )
+  }
+
+  vl_layer(layers) |> vl_properties(width = as.integer(width), height = as.integer(height))
+}

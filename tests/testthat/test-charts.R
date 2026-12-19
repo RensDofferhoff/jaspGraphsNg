@@ -123,10 +123,14 @@ test_that("jg_boxplot builds full-width box, whisker caps, median rule, symmetri
     label_outliers = TRUE, use_color_palette = TRUE
   )
   expect_gte(length(spec$layer), 7L)
-  # Box rect layer spans g_idx +/- 0.16 (width = 0.32)
+  # Box rect layer spans g_idx +/- 0.09 (width = 0.18) when violin is shown
   rect_layer <- Filter(function(l) identical(l$mark$type, "rect"), spec$layer)[[1L]]
   widths <- as.numeric(rect_layer$data$values$x_hi) - as.numeric(rect_layer$data$values$x_lo)
-  expect_equal(widths, c(0.32, 0.32), tolerance = 1e-6)
+  expect_equal(widths, c(0.18, 0.18), tolerance = 1e-6)
+  # Explicit use_color_palette = FALSE disables palette even if color_palette name is passed
+  spec_nopal <- vl_spec(jg_boxplot(groups = grps, values = vals, use_color_palette = FALSE, color_palette = "colorblind"))
+  rect_nopal <- Filter(function(l) identical(l$mark$type, "rect"), spec_nopal$layer)[[1L]]
+  expect_equal(rect_nopal$encoding$color$value, "#94a3b8")
   # Jitter variant
   spec_j <- jg_boxplot(groups = grps, values = vals, show_box = TRUE, show_jitter = TRUE)
   expect_gte(length(spec_j$layer), 6L)

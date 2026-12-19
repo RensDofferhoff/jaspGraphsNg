@@ -104,11 +104,14 @@ vl_mark_boxplot <- function(chart, ...) vl_mark(chart, "boxplot", ...)
 
 #' Build a Vega-Lite axis object (passing arbitrary v6 properties via `...`).
 #' @export
-vl_axis <- function(title = NULL, values = NULL, labelExpr = NULL, grid = NULL, format = NULL, ...) {
+vl_axis <- function(title = waiver(), values = NULL, labelExpr = NULL, grid = NULL, format = NULL, ...) {
   out <- .drop_nulls(c(
-    list(title = title, labelExpr = labelExpr, grid = grid, format = format),
+    list(labelExpr = labelExpr, grid = grid, format = format),
     list(...)
   ))
+  if (!inherits(title, "jasp_vl_waiver")) {
+    if (is.null(title)) out["title"] <- list(NULL) else out$title <- as.character(title)[1L]
+  }
   if (!is.null(values)) out$values <- .as_json_array(values)
   out
 }
@@ -154,9 +157,9 @@ vl_legend <- function(title = NULL, orient = NULL, ...) {
 #' Build a Vega-Lite field encoding channel (supports `"col:Q"` shorthand + explicit `NULL` axis/legend/stack/title!).
 #' @export
 vl_field <- function(field, type = NULL, title = waiver(), axis = waiver(),
-                     scale = waiver(), legend = waiver(), sort = NULL,
-                     stack = waiver(), format = NULL, aggregate = NULL,
-                     bin = NULL, ...) {
+                     scale = waiver(), legend = waiver(), sort = waiver(),
+                     stack = waiver(), format = NULL, aggregate = waiver(),
+                     bin = waiver(), ...) {
   parsed <- .parse_shorthand_field(field, type)
   ch <- list(field = parsed$field)
   if (!is.null(parsed$type)) ch$type <- parsed$type
@@ -173,8 +176,10 @@ vl_field <- function(field, type = NULL, title = waiver(), axis = waiver(),
   if (!inherits(legend, "jasp_vl_waiver")) {
     if (is.null(legend)) ch["legend"] <- list(NULL) else ch$legend <- legend
   }
-  if (!is.null(sort)) {
-    if (is.list(sort) && !is.null(names(sort)) && !inherits(sort, "AsIs")) {
+  if (!inherits(sort, "jasp_vl_waiver")) {
+    if (is.null(sort)) {
+      ch["sort"] <- list(NULL)
+    } else if (is.list(sort) && !is.null(names(sort)) && !inherits(sort, "AsIs")) {
       ch$sort <- sort
     } else if (.is_vl_sort_keyword(sort)) {
       ch$sort <- sort
@@ -186,8 +191,12 @@ vl_field <- function(field, type = NULL, title = waiver(), axis = waiver(),
     if (is.null(stack)) ch["stack"] <- list(NULL) else ch$stack <- stack
   }
   if (!is.null(format)) ch$format <- as.character(format)[1L]
-  if (!is.null(aggregate)) ch$aggregate <- aggregate
-  if (!is.null(bin)) ch$bin <- bin
+  if (!inherits(aggregate, "jasp_vl_waiver")) {
+    if (is.null(aggregate)) ch["aggregate"] <- list(NULL) else ch$aggregate <- aggregate
+  }
+  if (!inherits(bin, "jasp_vl_waiver")) {
+    if (is.null(bin)) ch["bin"] <- list(NULL) else ch$bin <- bin
+  }
 
   extra <- list(...)
   for (nm in names(extra)) {
