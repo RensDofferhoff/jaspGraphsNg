@@ -229,7 +229,7 @@ jg_residuals_plot <- function(fitted, residuals,
   if (isTRUE(selectable)) {
     tt <- c(list(vl_tooltip("_row_id:Q", title = "Row")), tt)
     pts <- vl_chart(pt_df) |>
-      vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.6, clip = TRUE) |>
+      vl_mark_circle(clip = TRUE) |>
       vl_encode(
         x       = x_enc,
         y       = y_enc,
@@ -776,7 +776,7 @@ jg_pie <- function(categories, counts,
 
   arc <- vl_chart(df) |>
     vl_mark_arc(outerRadius = outer_r, innerRadius = max(0L, as.integer(donut_inner_radius)),
-                stroke = "#ffffff", strokeWidth = 1.0) |>
+                strokeWidth = 1.0) |>
     vl_encode(
       theta = vl_q("count", stack = TRUE),
       order = vl_q("order"),

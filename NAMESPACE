@@ -52,8 +52,10 @@ export(jg_jeffreys_evidence_label)
 export(jg_jeffreys_thresholds_df)
 export(jg_format_bf_text)
 
-# Shared JASP palettes
+# Shared JASP palettes & binning helpers
 export(jg_palette)
+export(jg_pretty_breaks)
+export(jg_histogram_bin_edges)
 
 # Canonical descriptive & distribution charts
 export(jg_descriptives_interval)

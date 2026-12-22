@@ -305,7 +305,7 @@ jg_qq_plot <- function(residuals,
   if (isTRUE(selectable)) {
     tooltips <- c(list(vl_tooltip("_row_id:Q", title = "Row")), tooltips)
     pts <- vl_chart(pts_df) |>
-      vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.6, clip = TRUE) |>
+      vl_mark_circle(clip = TRUE) |>
       vl_encode(
         x       = vl_q("theoretical", title = x_label, scale = vl_scale(zero = FALSE)),
         y       = vl_q("sample", title = y_label, scale = vl_scale(zero = FALSE)),
@@ -478,7 +478,7 @@ jg_raincloud <- function(groups, values,
     if (isTRUE(selectable)) {
       tooltips <- c(list(vl_tooltip("_row_id:Q", title = "Row")), tooltips)
       vl_chart(pt_df) |>
-        vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.6, clip = TRUE) |>
+        vl_mark_circle(clip = TRUE) |>
         vl_encode(
           x       = x_enc,
           y       = y_enc,
@@ -696,7 +696,7 @@ jg_scatter <- function(x, y,
     enc_args$size    <- vl_cond("jasp_select", 64, 34)
   }
 
-  pts <- do.call(vl_encode, c(list(vl_chart(df) |> vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.6, clip = TRUE)), enc_args))
+  pts <- do.call(vl_encode, c(list(vl_chart(df) |> vl_mark_circle(clip = TRUE)), enc_args))
   if (isTRUE(selectable)) {
     pts <- pts |> vl_params(vl_select_points("jasp_select", fields = "_row_id", toggle = TRUE))
   }
@@ -1258,7 +1258,7 @@ jg_boxplot <- function(groups,
     jdf <- do.call(rbind, jitter_parts)
     if (isTRUE(selectable)) {
       layers[[length(layers) + 1L]] <- vl_chart(jdf) |>
-        vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.6, clip = TRUE) |>
+        vl_mark_circle(clip = TRUE) |>
         vl_encode(
           x       = enc_x("x"),
           y       = enc_y("value"),
@@ -1270,14 +1270,14 @@ jg_boxplot <- function(groups,
         vl_params(vl_select_points("jasp_select", fields = "_row_id", toggle = TRUE))
     } else {
       layers[[length(layers) + 1L]] <- vl_chart(jdf) |>
-        vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.6, size = 34, opacity = 0.65, clip = TRUE) |>
+        vl_mark_circle(size = 34, opacity = 0.65, clip = TRUE) |>
         vl_encode(x = enc_x("x"), y = enc_y("value"), color = color_enc, tooltip = pt_tooltips)
     }
   } else if (isTRUE(show_box) && length(outlier_parts) > 0L) {
     odf <- do.call(rbind, outlier_parts)
     if (isTRUE(selectable)) {
       layers[[length(layers) + 1L]] <- vl_chart(odf) |>
-        vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.6, clip = TRUE) |>
+        vl_mark_circle(clip = TRUE) |>
         vl_encode(
           x       = enc_x("x"),
           y       = enc_y("value"),
@@ -1289,7 +1289,7 @@ jg_boxplot <- function(groups,
         vl_params(vl_select_points("jasp_select", fields = "_row_id", toggle = TRUE))
     } else {
       layers[[length(layers) + 1L]] <- vl_chart(odf) |>
-        vl_mark_circle(stroke = "#0f172a", strokeWidth = 0.6, size = 46, opacity = 0.85, clip = TRUE) |>
+        vl_mark_circle(size = 46, opacity = 0.85, clip = TRUE) |>
         vl_encode(x = enc_x("x"), y = enc_y("value"), color = color_enc, tooltip = pt_tooltips)
     }
   }

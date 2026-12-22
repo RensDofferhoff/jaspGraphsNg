@@ -250,3 +250,26 @@ test_that("all promoted diagnostics, Likert, Pareto, Pie, SPLOM, and upgraded ch
     expect_true(any(grepl("VL6_OK:18", res, fixed = TRUE)), info = paste(res, collapse = "\n"))
   }
 })
+
+test_that("jg_pretty_breaks and jg_histogram_bin_edges match Classic JASP / R pretty", {
+  expect_equal(jg_pretty_breaks(-3.024, 2.179, n = 7L, min_n = 1L), seq(-4, 3, by = 1))
+  expect_equal(jg_pretty_breaks(-2.337, 3.356, n = 7L, min_n = 1L), seq(-3, 4, by = 1))
+
+  x <- seq(-3.024, 2.179, length.out = 42L)
+  for (m in c("sturges", "scott", "doane", "fd")) {
+    res <- jg_histogram_bin_edges(x, bin_width_type = m)
+    expect_false(res$capped)
+    expect_lte(res$edges[1L], min(x))
+    expect_gte(res$edges[length(res$edges)], max(x))
+  }
+  res_m <- jg_histogram_bin_edges(x, bin_width_type = "manual", manual_bins = 10L)
+  expect_false(res_m$capped)
+  expect_equal(length(res_m$edges), 11L)
+  expect_equal(res_m$edges[1L], min(x))
+  expect_equal(res_m$edges[length(res_m$edges)], max(x))
+
+  extreme <- c(seq(0, 1e-4, length.out = 500L), 1e6)
+  res_fd <- jg_histogram_bin_edges(extreme, bin_width_type = "fd")
+  expect_true(res_fd$capped)
+  expect_equal(length(res_fd$edges), 10001L)
+})
