@@ -117,28 +117,58 @@ report$plot("custom_fit", "Custom Model Fit", spec)
 
 ---
 
-## 4. Level 2 Custom SVG / PNG Escape Hatch (`R/custom.R`)
+## 4. Level-2 Custom Plot Recipes (SVG, PNG & Extensible Formats)
 
-For specialized diagrams that do not map naturally to Vega-Lite (e.g., SEM path diagrams, network graphs, custom `ggplot2` layouts), use **`jg_render_custom_plot()`**:
+For specialized diagrams that do not map naturally to Vega-Lite (e.g., SEM path diagrams, `qgraph` networks, smooth raster heatmaps, base-R/`grid`/`ggplot2` figures, or future 3D formats), use the **generalized closure-free recipe API** in `jaspNg` (mirrored 1:1 with Python `jasp-sdk`; see the runnable zero-`ggplot2` demo in `r/modules/jaspDataDemoNg/R/custom_plots_demo.R`):
+
+- **Rendering-library agnostic:** R recipes do **not** have to use `ggplot2`. Return raw SVG text or PNG bytes from any library, or use the clearly-named optional convenience helpers in `jaspGraphsNg`:
+  - `jg_base_plot_render_helper(draw_fn, ctx)` — wraps any base-R, `grid`, `qgraph`, or `semPlot` zero-arg closure using `svglite`/`grDevices::svg` for `"svg"` and `ragg::agg_png`/`grDevices::png` for `"png"`.
+  - `jg_ggplot_render_helper(plot_obj, ctx)` — wraps a `ggplot2` (or printable `lattice`/`grid`) object at `(ctx$width, ctx$height, ctx$dpi, ctx$format)`.
+- **Zero closures / zero RDS:** Small inputs go in `args` (strictly plain JSON — passing closures or `data.frame`s errors fast); tabular data goes in `data` (stored as LZ4 Arrow IPC sidecars and reloaded as `data.frame`s on re-render).
+- **Resize by default:** `resizable = TRUE` by default (ensuring crisp PNG re-renders on resize and 300-DPI export); pass `resizable = FALSE` to opt out.
 
 ```r
-res <- jaspGraphsNg::jg_render_custom_plot(
-  function() {
-    # Any base-R / grid / semPlot drawing code (or pass a ggplot2 object directly)
-    plot(1:10, (1:10)^2, type = "b", xlab = "x", ylab = "x^2")
-  },
-  prefix    = "path_diagram",
-  width_px  = 520L,
-  height_px = 380L,
-  format    = "svg"   # uses svglite -> grDevices::svg -> png fallback; BLAKE3-named
-)
+# Example A: Resizable PNG recipe using base R / ragg + Arrow sidecar (zero ggplot2!)
+draw_density_heatmap <- jaspNg::jasp_plot_recipe(
+  "density_heatmap",
+  format    = "png",
+  resizable = TRUE,
+  params    = list(
+    jaspNg::jasp_plot_param("palette", "Palette", choices = c("viridis", "plasma", "blues"), default = "viridis"),
+    jaspNg::jasp_plot_param("show_points", "Overlay points", default = TRUE)
+  )
+) %jasp% function(args, data, ctx) {
+  pts <- data$points  # reloaded from recipes/<key>_points.arrow
+  jaspGraphsNg::jg_base_plot_render_helper(function() {
+    graphics::plot(pts$x, pts$y, pch = 16, main = sprintf("%s (%d DPI)", args$title, ctx$dpi))
+  }, ctx)
+}
 
+# Example B: Optional ggplot2 recipe using the explicitly-named `jg_ggplot_render_helper()`
+draw_gg_custom <- jaspNg::jasp_plot_recipe(
+  "gg_custom",
+  format    = "svg",
+  resizable = TRUE,
+  params    = list(jaspNg::jasp_plot_param("show_smooth", "Show smooth", default = TRUE))
+) %jasp% function(args, data, ctx) {
+  p <- ggplot2::ggplot(data$points, ggplot2::aes(x, y)) + ggplot2::geom_point()
+  if (isTRUE(ctx$params$show_smooth)) p <- p + ggplot2::geom_smooth(method = "loess")
+  jaspGraphsNg::jg_ggplot_render_helper(p, ctx)
+}
+
+# Register recipes on MODULE in R/zzz.R:
+# MODULE <- jaspNg::jasp_module(..., plot_recipes = list(density_heatmap = draw_density_heatmap))
+
+# Inside your analysis:
 report$custom_plot(
-  "path_diagram",
-  "Path Diagram",
-  asset      = res$asset,
-  recipe_key = res$recipe_key,
-  width      = res$width,
-  height     = res$height
+  id     = "density_heatmap",
+  title  = "Bivariate Density Heatmap",
+  recipe = draw_density_heatmap,
+  args   = list(title = "Bivariate Density"),
+  data   = list(points = sim_df),
+  width  = 440L,
+  height = 340L
 )
 ```
+
+*(Note: `jg_render_custom_plot()` remains exported for one-shot static custom assets without re-rendering.)*

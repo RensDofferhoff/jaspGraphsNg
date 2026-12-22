@@ -85,5 +85,7 @@ export(jg_bf_robustness)
 export(jg_bf_sequential)
 export(jg_marginal_posterior)
 
-# Level 2 custom plot escape hatch
+# Level 2 custom plot rendering helpers
+export(jg_base_plot_render_helper)
+export(jg_ggplot_render_helper)
 export(jg_render_custom_plot)

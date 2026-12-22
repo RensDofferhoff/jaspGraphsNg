@@ -1,9 +1,93 @@
-# Level 2 custom plot escape hatch (`jg_render_custom_plot`).
-# Renders any ggplot2/grid/base-R graphics plot into a content-addressed SVG (or PNG fallback)
-# ready for `report$custom_plot(id, title, asset = res$asset, recipe_key = res$recipe_key)`.
+# Level 2 custom plot rendering helpers for `jaspNg::jasp_plot_recipe()`.
+#
+# Rendering-library-specific convenience helpers are explicitly named after the
+# graphics system they wrap (`jg_ggplot_render_helper`, `jg_base_plot_render_helper`)
+# so R custom plots are NEVER locked to `ggplot2` — authors can use base R, `grid`,
+# `qgraph`, `semPlot`, `ragg`, `svglite`, `ggplot2`, or raw SVG strings interchangeably.
 
-#' Render a `ggplot2` object or zero-arg base/grid plotting closure to an SVG/PNG asset
-#' inside `output_dir` (defaulting to the active `jaspNg::jasp_current_context()$output_dir`).
+.render_graphics_device_bytes <- function(draw_fn, ctx, transparent = FALSE) {
+  fmt <- tolower(trimws(as.character(ctx$format %||% "svg")[1L]))
+  if (!(fmt %in% c("svg", "png"))) {
+    stop(sprintf("Graphics device render helper supports 'svg' and 'png', got '%s'.", fmt), call. = FALSE)
+  }
+  w_px <- max(64L, as.integer(ctx$width %||% 480L))
+  h_px <- max(64L, as.integer(ctx$height %||% 320L))
+  dpi  <- max(72L, as.integer(ctx$dpi %||% 96L))
+  w_in <- as.numeric(ctx$width_in %||% (w_px / 96.0))
+  h_in <- as.numeric(ctx$height_in %||% (h_px / 96.0))
+  bg   <- if (isTRUE(transparent)) "transparent" else as.character(ctx$background %||% "#ffffff")
+
+  tmp <- tempfile("jasp_recipe_dev_", fileext = paste0(".", fmt))
+  on.exit(if (file.exists(tmp)) try(unlink(tmp), silent = TRUE), add = TRUE)
+
+  dev_opened <- FALSE
+  close_dev <- function() {
+    if (dev_opened && grDevices::dev.cur() > 1L) {
+      try(grDevices::dev.off(), silent = TRUE)
+      dev_opened <<- FALSE
+    }
+  }
+  on.exit(close_dev(), add = TRUE)
+
+  if (identical(fmt, "svg")) {
+    if (requireNamespace("svglite", quietly = TRUE)) {
+      svglite::svglite(tmp, width = w_in, height = h_in, bg = bg)
+      dev_opened <- TRUE
+    } else {
+      grDevices::svg(tmp, width = w_in, height = h_in, bg = bg)
+      dev_opened <- TRUE
+    }
+    draw_fn()
+    close_dev()
+  } else {
+    px_w <- max(1L, as.integer(ctx$pixel_width %||% round(w_px * dpi / 96.0)))
+    px_h <- max(1L, as.integer(ctx$pixel_height %||% round(h_px * dpi / 96.0)))
+    if (requireNamespace("ragg", quietly = TRUE)) {
+      ragg::agg_png(tmp, width = px_w, height = px_h, units = "px", res = dpi, background = bg)
+      dev_opened <- TRUE
+    } else {
+      grDevices::png(tmp, width = px_w, height = px_h, units = "px", res = dpi, bg = bg)
+      dev_opened <- TRUE
+    }
+    draw_fn()
+    close_dev()
+  }
+
+  sz <- file.info(tmp)$size
+  if (is.na(sz) || sz <= 0) {
+    stop("Custom plot graphics device produced an empty output file.", call. = FALSE)
+  }
+  readBin(tmp, what = "raw", n = sz)
+}
+
+#' Optional convenience helper to render any base-R / `grid` / `qgraph` / `semPlot` drawing
+#' function inside a `jaspNg::jasp_plot_recipe()` at `(ctx$width, ctx$height, ctx$dpi, ctx$format)`.
+#'
+#' Automatically dispatches `svglite`/`grDevices::svg` for `"svg"` and `ragg::agg_png`/
+#' `grDevices::png` for `"png"`, honoring `ctx$background` unless `transparent = TRUE`.
+#' @export
+jg_base_plot_render_helper <- function(draw_fn, ctx, transparent = FALSE) {
+  if (!is.function(draw_fn)) {
+    stop("jg_base_plot_render_helper() requires a zero-argument drawing function `draw_fn`.", call. = FALSE)
+  }
+  .render_graphics_device_bytes(draw_fn, ctx, transparent = transparent)
+}
+
+#' Optional convenience helper to render a `ggplot2` (or printable `grid`/`lattice`) plot object
+#' inside a `jaspNg::jasp_plot_recipe()` at `(ctx$width, ctx$height, ctx$dpi, ctx$format)`.
+#'
+#' Explicitly named for `ggplot2` so custom plot recipes stay rendering-library-agnostic.
+#' @export
+jg_ggplot_render_helper <- function(plot_obj, ctx, transparent = FALSE) {
+  if (is.null(plot_obj)) {
+    stop("jg_ggplot_render_helper() requires a non-null plot object.", call. = FALSE)
+  }
+  .render_graphics_device_bytes(function() print(plot_obj), ctx, transparent = transparent)
+}
+
+#' Legacy one-shot helper: render a `ggplot2` object or zero-arg base/grid plotting closure to
+#' an SVG/PNG asset inside `output_dir` (prefer `jaspNg::jasp_plot_recipe()` +
+#' `jg_ggplot_render_helper()` / `jg_base_plot_render_helper()` for resizable & editable plots).
 #' @export
 jg_render_custom_plot <- function(plot_obj_or_fn,
                                   prefix = "custom",
