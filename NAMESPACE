@@ -46,6 +46,7 @@ S3method(print, jasp_vl_spec)
 # Bayesian evidence helpers
 export(jg_hypothesis_labels)
 export(jg_bf_symbol)
+export(jg_bf_incl_symbol)
 export(jg_bf_display_value)
 export(jg_bf_posterior_probs)
 export(jg_jeffreys_evidence_label)

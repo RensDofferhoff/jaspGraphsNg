@@ -23,25 +23,58 @@ jg_bf_symbol <- function(bf_type = c("BF10", "BF01", "LogBF10"),
   paste0("BF", h1, "\u2080")
 }
 
-#' Convert raw `BF10` into requested display scale (`BF10`, `BF01`, or `LogBF10`) safely.
+#' Return formatted inclusion Bayes factor symbol (`BFᵢₙcₗ`, `BFₑₓcₗ`, or `log(BFᵢₙcₗ)`).
 #' @export
-jg_bf_display_value <- function(bf10, bf_type = c("BF10", "BF01", "LogBF10"), log_bf10 = NULL) {
+jg_bf_incl_symbol <- function(bf_type = c("BF10", "BF01", "LogBF10")) {
+  bf_type <- match.arg(bf_type)
+  if (bf_type == "BF01") return("BF\u2091\u2093c\u2097")
+  if (bf_type == "LogBF10") return("log(BF\u1d62\u2099c\u2097)")
+  "BF\u1d62\u2099c\u2097"
+}
+
+.jg_safe_exp <- function(x) {
+  if (is.na(x)) return(NA_real_)
+  if (x >= 709.78) return(Inf)
+  if (x <= -745.0) return(0.0)
+  exp(x)
+}
+
+#' Convert raw `BF10` into requested display scale (`BF10`, `BF01`, or `LogBF10`) safely.
+#'
+#' Prefers `log_bf10` whenever finite/non-NA to avoid float64 overflow/underflow.
+#' Pass `allow_nan = TRUE` for table cells that should return `NA_real_` instead of erroring.
+#' @export
+jg_bf_display_value <- function(bf10,
+                                bf_type = c("BF10", "BF01", "LogBF10"),
+                                log_bf10 = NULL,
+                                allow_nan = FALSE) {
   bf_type <- match.arg(bf_type)
   bf10 <- as.numeric(bf10)[1L]
+  has_log <- !is.null(log_bf10) && length(log_bf10) >= 1L && !is.na(as.numeric(log_bf10)[1L])
+  lbf <- if (has_log) as.numeric(log_bf10)[1L] else NA_real_
+
   if (is.na(bf10) || bf10 < 0) {
-    stop(sprintf("bf10 must be non-negative and non-NaN (got %s)", as.character(bf10)), call. = FALSE)
+    if (has_log) {
+      bf10 <- .jg_safe_exp(lbf)
+    } else if (isTRUE(allow_nan)) {
+      return(NA_real_)
+    } else {
+      stop(sprintf("bf10 must be non-negative and non-NaN (got %s)", as.character(bf10)), call. = FALSE)
+    }
   }
   if (bf_type == "LogBF10") {
-    if (!is.null(log_bf10) && !is.na(log_bf10)) return(as.numeric(log_bf10)[1L])
+    if (has_log) return(lbf)
     if (is.infinite(bf10)) return(Inf)
     if (bf10 == 0) return(-Inf)
     return(log(bf10))
   }
   if (bf_type == "BF01") {
+    if (has_log) return(.jg_safe_exp(-lbf))
     if (is.infinite(bf10)) return(0.0)
     if (bf10 == 0) return(Inf)
     return(1.0 / bf10)
   }
+  if (has_log) return(.jg_safe_exp(lbf))
   bf10
 }
 

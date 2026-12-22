@@ -273,3 +273,17 @@ test_that("jg_pretty_breaks and jg_histogram_bin_edges match Classic JASP / R pr
   expect_true(res_fd$capped)
   expect_equal(length(res_fd$edges), 10001L)
 })
+
+test_that("jg_bf_incl_symbol and NaN-safe log-space jg_bf_display_value match jasp-graphs", {
+  expect_equal(jg_bf_incl_symbol("BF10"), "BF\u1d62\u2099c\u2097")
+  expect_equal(jg_bf_incl_symbol("BF01"), "BF\u2091\u2093c\u2097")
+  expect_equal(jg_bf_incl_symbol("LogBF10"), "log(BF\u1d62\u2099c\u2097)")
+
+  expect_true(is.na(jg_bf_display_value(NA_real_, "BF10", allow_nan = TRUE)))
+  expect_error(jg_bf_display_value(NA_real_, "BF10", allow_nan = FALSE))
+  expect_equal(jg_bf_display_value(NA_real_, "BF10", log_bf10 = log(5)), 5, tolerance = 1e-12)
+  expect_equal(jg_bf_display_value(NA_real_, "BF01", log_bf10 = log(5)), 0.2, tolerance = 1e-12)
+  expect_equal(jg_bf_display_value(Inf, "LogBF10", log_bf10 = 1500), 1500)
+  expect_equal(jg_bf_display_value(Inf, "BF01", log_bf10 = 1500), 0.0)
+  expect_equal(jg_bf_display_value(0.0, "BF01", log_bf10 = -1500), Inf)
+})
