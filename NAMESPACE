@@ -40,6 +40,10 @@ export(vl_resolve_scale)
 export(vl_resolve_legend)
 export(vl_properties)
 export(vl_spec)
+export(vl_type_for_column)
+export(vl_axis_format_for_meta)
+export(vl_temporal_x)
+export(vl_temporal_tooltip)
 
 S3method(print, jasp_vl_spec)
 
