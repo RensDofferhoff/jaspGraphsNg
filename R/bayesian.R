@@ -180,7 +180,7 @@ jg_prior_and_posterior <- function(x, prior_density, posterior_density,
     ci_df <- data.frame(lo = as.numeric(ci_lower), hi = as.numeric(ci_upper), y = bar_y)
     layers[[length(layers) + 1L]] <- vl_chart(ci_df) |>
       vl_mark_rule(strokeWidth = 2.0, clip = TRUE) |>
-      vl_encode(x = vl_q("lo"), x2 = vl_q("hi"), y = vl_q("y"))
+      vl_encode(x = vl_q("lo"), x2 = vl_field("hi"), y = vl_q("y"))
 
     ticks_df <- data.frame(
       x     = c(as.numeric(ci_lower), as.numeric(ci_upper)),
@@ -386,7 +386,8 @@ jg_bf_sequential <- function(n, bf10,
 
   all_y <- y_vals
   all_n <- n_arr
-  if (!is.null(robustness_curves) && is.list(robustness_curves) && length(robustness_curves) > 0L) {
+  has_rob <- !is.null(robustness_curves) && is.list(robustness_curves) && length(robustness_curves) > 0L
+  if (has_rob) {
     parts <- list(data.frame(n = n_arr, y = y_vals, prior = "User prior", stringsAsFactors = FALSE))
     for (nm in names(robustness_curves)) {
       rc <- robustness_curves[[nm]]
@@ -459,8 +460,14 @@ jg_bf_sequential <- function(n, bf10,
     ),
     bf10 = final_bf10, hypothesis = hypothesis, show_pizza = TRUE, width = width
   )
+  if (has_rob) {
+    return(
+      vl_vconcat(header, main_chart, spacing = 6L) |>
+        vl_resolve_scale(color = "independent", strokeDash = "independent")
+    )
+  }
   vl_vconcat(header, main_chart, spacing = 6L) |>
-    vl_resolve_scale(color = "independent", strokeDash = "independent")
+    vl_resolve_scale(color = "independent")
 }
 
 #' Build a theme-free marginal / model-averaged posterior density chart with CrI bar & point estimate.

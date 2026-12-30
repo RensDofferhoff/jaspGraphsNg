@@ -72,9 +72,9 @@ vl_type_for_column <- function(meta) {
     dt <- if (is.character(meta$data_type) && length(meta$data_type) == 1L) tolower(trimws(meta$data_type)) else NULL
     m <- if (is.character(meta$measure) && length(meta$measure) == 1L) tolower(trimws(meta$measure)) else NULL
     if (!is.null(dt)) {
-      if (dt %in% c("date", "datetime")) return("temporal")
-      if (dt %in% c("float64", "int64", "decimal", "duration", "time")) return("quantitative")
-      if (dt %in% c("categorical", "boolean", "text")) {
+      if (dt %in% c("date", "date32", "date64", "datetime", "timestamp")) return("temporal")
+      if (dt %in% c("float64", "int64", "decimal", "decimal128", "duration", "time", "time64")) return("quantitative")
+      if (dt %in% c("categorical", "dictionary", "boolean", "text", "utf8")) {
         return(if (identical(m, "ordinal")) "ordinal" else "nominal")
       }
     }
@@ -179,7 +179,7 @@ vl_axis_format_for_meta <- function(meta, title = NULL) {
     return(axis)
   }
 
-  if (identical(dt, "date")) {
+  if (!is.null(dt) && dt %in% c("date", "date32", "date64")) {
     dfmt <- meta$date_format
     axis$format <- if (is.character(dfmt) && length(dfmt) == 1L && startsWith(trimws(dfmt), "%")) {
       trimws(dfmt)
@@ -190,7 +190,7 @@ vl_axis_format_for_meta <- function(meta, title = NULL) {
     return(axis)
   }
 
-  if (identical(dt, "datetime")) {
+  if (!is.null(dt) && dt %in% c("datetime", "timestamp")) {
     dfmt <- meta$date_format
     axis$format <- if (is.character(dfmt) && length(dfmt) == 1L && startsWith(trimws(dfmt), "%")) {
       trimws(dfmt)
@@ -207,7 +207,7 @@ vl_axis_format_for_meta <- function(meta, title = NULL) {
     return(axis)
   }
 
-  if (identical(dt, "time")) {
+  if (!is.null(dt) && dt %in% c("time", "time64")) {
     axis$labelExpr <- paste0(
       "pad(floor(((datum.value % 86400) + 86400) % 86400 / 3600), 2, '0', 'left') + ':' + ",
       "pad(floor((((datum.value % 86400) + 86400) % 86400 % 3600) / 60), 2, '0', 'left')"
@@ -248,23 +248,36 @@ vl_axis_format_for_meta <- function(meta, title = NULL) {
 
 #' Build a theme-free temporal X-axis encoding channel for `vl_encode(x = ...)`.
 #' @export
-vl_temporal_x <- function(field, title = NULL, meta = NULL, axis_format = NULL, ...) {
+vl_temporal_x <- function(field, title = NULL, meta = NULL, axis_format = NULL,
+                          time_unit = NULL, nice = NULL, domain = NULL, ...) {
   ax <- vl_axis_format_for_meta(meta, title = title)
   if (!is.null(axis_format)) {
     ax$format <- as.character(axis_format)[1L]
   } else if (is.null(ax$format)) {
-    ax$format <- if (is.list(meta) && identical(meta$data_type, "datetime")) "%Y-%m-%d %H:%M" else "%Y-%m-%d"
+    dt_m <- if (is.list(meta) && is.character(meta$data_type)) tolower(trimws(meta$data_type[1L])) else ""
+    ax$format <- if (dt_m %in% c("datetime", "timestamp")) "%Y-%m-%d %H:%M" else "%Y-%m-%d"
   }
   eff_title <- ax$title
   ax$title <- NULL
   if (is.null(eff_title) && !is.null(title)) eff_title <- jaspNg::jasp_decode(as.character(title)[1L])
 
-  vl_temporal(
-    field,
-    title = if (!is.null(eff_title)) eff_title else waiver(),
-    axis  = if (length(ax) > 0L) do.call(vl_axis, ax) else waiver(),
-    ...
-  )
+  extra <- list(...)
+  if (!is.null(time_unit)) extra$timeUnit <- time_unit
+  sc_args <- list()
+  if (!is.null(nice)) sc_args$nice <- nice
+  if (!is.null(domain)) sc_args$domain <- domain
+  if (length(sc_args) > 0L && is.null(extra$scale)) {
+    extra$scale <- do.call(vl_scale, sc_args)
+  }
+
+  do.call(vl_temporal, c(
+    list(
+      field = field,
+      title = if (!is.null(eff_title)) eff_title else waiver(),
+      axis  = if (length(ax) > 0L) do.call(vl_axis, ax) else waiver()
+    ),
+    extra
+  ))
 }
 
 #' Build a Vega-Lite v6 temporal tooltip with clean ISO date/datetime formatting.
@@ -277,11 +290,12 @@ vl_temporal_tooltip <- function(field, title = NULL, meta = NULL, format = NULL)
   } else {
     jaspNg::jasp_decode(as.character(field)[1L])
   }
+  dt_m <- if (is.list(meta) && is.character(meta$data_type)) tolower(trimws(meta$data_type[1L])) else ""
   fmt <- if (!is.null(format)) {
     as.character(format)[1L]
   } else if (is.list(meta) && is.character(meta$date_format) && startsWith(trimws(meta$date_format), "%")) {
     trimws(meta$date_format)
-  } else if (is.list(meta) && identical(meta$data_type, "datetime")) {
+  } else if (dt_m %in% c("datetime", "timestamp")) {
     "%Y-%m-%d %H:%M"
   } else {
     "%Y-%m-%d"

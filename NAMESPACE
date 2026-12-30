@@ -57,14 +57,26 @@ export(jg_jeffreys_evidence_label)
 export(jg_jeffreys_thresholds_df)
 export(jg_format_bf_text)
 
-# Shared JASP palettes & binning helpers
+# Shared JASP palettes, color utilities & binning / KDE helpers
+export(JG_JASP_PALETTES)
+export(JG_EXTRA_DISCRETE_PALETTES)
+export(JG_CONTINUOUS_SCHEME_MAP)
+export(JG_R_NAMED_COLORS)
 export(jg_palette)
+export(jg_sanitize_css_color)
+export(jg_resolve_discrete_palette)
+export(jg_resolve_continuous_scheme)
+export(jg_discrete_color_scale)
 export(jg_pretty_breaks)
 export(jg_histogram_bin_edges)
+export(jg_bw_nrd0)
+export(jg_gaussian_kde)
+export(jg_fft_kde)
 
 # Canonical descriptive & distribution charts
 export(jg_descriptives_interval)
 export(jg_bar_plot)
+export(jg_pair_bar)
 export(jg_histogram)
 export(jg_boxplot)
 export(jg_qq_plot)
@@ -74,8 +86,24 @@ export(jg_likert)
 export(jg_pareto)
 export(jg_pie)
 export(jg_correlation_matrix)
+export(jg_correlation_matrix_grid)
 export(jg_multi_series_interval)
 export(jg_frequency_bar)
+
+# Time-series charts
+export(jg_time_axis_encoding)
+export(jg_ribbon_line)
+export(jg_time_series)
+export(jg_acf_pacf)
+export(jg_lag_plot)
+
+# Flexplot core & helpers
+export(jg_build_label_expr)
+export(jg_bin_continuous)
+export(jg_beeswarm_offsets)
+export(jg_compute_panel_summary)
+export(jg_build_flexplot)
+export(jg_render_flexplot)
 
 # Standard diagnostic & model-evaluation charts
 export(jg_heatmap)

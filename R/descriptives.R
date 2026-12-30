@@ -23,15 +23,7 @@
 }
 
 .gaussian_kde <- function(vals, grid) {
-  n <- length(vals)
-  if (n < 2L) return(numeric(length(grid)))
-  s <- stats::sd(vals)
-  iqr <- stats::IQR(vals)
-  sigma <- if (is.finite(s) && s > 0 && is.finite(iqr) && iqr > 0) min(s, iqr / 1.34) else max(s, 1e-6, na.rm = TRUE)
-  bw <- max(0.9 * sigma * (n^(-0.2)), 1e-6)
-  # Use base R's C FFT KDE (O(N + M log M), zero O(N*M) matrix allocation)
-  d <- stats::density(vals, bw = bw, n = 256L, from = min(grid), to = max(grid))
-  stats::approx(d$x, d$y, xout = grid, rule = 2L)$y
+  .jg_gaussian_kde_at(vals, grid)
 }
 
 #' Build JASP's Descriptives Plot (group Mean/Median +/- CI/SE error bars + optional connecting line).
@@ -83,7 +75,7 @@ jg_descriptives_interval <- function(groups, estimates, ci_lower, ci_upper,
     vl_encode(
       x  = x_enc,
       y  = vl_q("ci_lo", title = y_title, scale = vl_scale(zero = FALSE)),
-      y2 = vl_q("ci_hi")
+      y2 = vl_field("ci_hi")
     )
 
   pts <- vl_chart(df) |>
@@ -176,7 +168,7 @@ jg_bar_plot <- function(groups, estimates,
   x_enc <- vl_n("group", title = group_label, sort = groups)
 
   bars <- vl_chart(df) |>
-    vl_mark_bar(width = list(band = 0.55), opacity = 0.85) |>
+    vl_mark_bar(width = list(band = 0.55), opacity = 0.85, clip = TRUE) |>
     vl_encode(
       x       = x_enc,
       y       = vl_q("estimate", title = y_title, scale = y_scale),
@@ -196,7 +188,7 @@ jg_bar_plot <- function(groups, estimates,
       vl_encode(
         x  = x_enc,
         y  = vl_q("ci_lo", title = y_title, scale = y_scale),
-        y2 = vl_q("ci_hi")
+        y2 = vl_field("ci_hi")
       )
   }
   if (has_ref) {
@@ -337,7 +329,7 @@ jg_qq_plot <- function(residuals,
       vl_encode(
         x  = vl_q("x", title = x_label, scale = vl_scale(zero = FALSE)),
         y  = vl_q("lo", title = y_label, scale = vl_scale(zero = FALSE)),
-        y2 = vl_q("hi")
+        y2 = vl_field("hi")
       )
   }
   layers <- c(layers, list(ref_line, pts))
@@ -427,11 +419,11 @@ jg_raincloud <- function(groups, values,
           pos    = g_idx,
           pos_lo = g_idx - box_half_w,
           pos_hi = g_idx + box_half_w,
-          w_lo   = if (length(in_lo) > 0L) min(in_lo) else min(g_vals),
+          w_lo   = if (length(in_lo) > 0L) min(qs[1L], min(in_lo)) else qs[1L],
           q1     = qs[1L],
           median = qs[2L],
           q3     = qs[3L],
-          w_hi   = if (length(in_hi) > 0L) max(in_hi) else max(g_vals),
+          w_hi   = if (length(in_hi) > 0L) max(qs[3L], max(in_hi)) else qs[3L],
           stringsAsFactors = FALSE
         )
       }
@@ -505,7 +497,7 @@ jg_raincloud <- function(groups, values,
         vl_encode(
           x     = vl_q("value", title = value_label, scale = vl_scale(zero = FALSE)),
           y     = vl_q("pos_base", axis = grp_axis, scale = grp_scale),
-          y2    = vl_q("pos_top"),
+          y2    = vl_field("pos_top"),
           color = grp_color_title
         )
       axis_attached <- TRUE
@@ -517,11 +509,11 @@ jg_raincloud <- function(groups, values,
       axis_attached <- TRUE
       layers[[length(layers) + 1L]] <- vl_chart(box_df) |>
         vl_mark_rule(strokeWidth = 1.5) |>
-        vl_encode(x = bx, x2 = vl_q("w_hi"), y = by, color = grp_color_noleg)
+        vl_encode(x = bx, x2 = vl_field("w_hi"), y = by, color = grp_color_noleg)
       layers[[length(layers) + 1L]] <- vl_chart(box_df) |>
         vl_mark_rect(opacity = 0.8, strokeWidth = 1.0) |>
         vl_encode(
-          x  = vl_q("q1"), x2 = vl_q("q3"), y = vl_q("pos_lo"), y2 = vl_q("pos_hi"),
+          x  = vl_q("q1"), x2 = vl_field("q3"), y = vl_q("pos_lo"), y2 = vl_field("pos_hi"),
           color = grp_color_noleg,
           tooltip = list(
             vl_tooltip("group:N", title = group_label),
@@ -547,7 +539,7 @@ jg_raincloud <- function(groups, values,
         vl_mark_area(opacity = 0.45, orient = "horizontal", interpolate = "monotone", clip = TRUE) |>
         vl_encode(
           x     = vl_q("pos_base", axis = grp_axis, scale = grp_scale),
-          x2    = vl_q("pos_top"),
+          x2    = vl_field("pos_top"),
           y     = vl_q("value", title = value_label, scale = vl_scale(zero = FALSE)),
           color = grp_color_title
         )
@@ -560,11 +552,11 @@ jg_raincloud <- function(groups, values,
       axis_attached <- TRUE
       layers[[length(layers) + 1L]] <- vl_chart(box_df) |>
         vl_mark_rule(strokeWidth = 1.5) |>
-        vl_encode(x = bx, y = by, y2 = vl_q("w_hi"), color = grp_color_noleg)
+        vl_encode(x = bx, y = by, y2 = vl_field("w_hi"), color = grp_color_noleg)
       layers[[length(layers) + 1L]] <- vl_chart(box_df) |>
         vl_mark_rect(opacity = 0.8, strokeWidth = 1.0) |>
         vl_encode(
-          x = vl_q("pos_lo"), x2 = vl_q("pos_hi"), y = vl_q("q1"), y2 = vl_q("q3"),
+          x = vl_q("pos_lo"), x2 = vl_field("pos_hi"), y = vl_q("q1"), y2 = vl_field("q3"),
           color = grp_color_noleg,
           tooltip = list(
             vl_tooltip("group:N", title = group_label),
@@ -692,8 +684,8 @@ jg_scatter <- function(x, y,
     }
   }
   if (isTRUE(selectable)) {
-    enc_args$opacity <- vl_cond("jasp_select", 0.85, 0.22)
-    enc_args$size    <- vl_cond("jasp_select", 64, 34)
+    enc_args$opacity <- vl_cond("jasp_select", 0.92, 0.20)
+    enc_args$size    <- vl_cond("jasp_select", 65, 36)
   }
 
   pts <- do.call(vl_encode, c(list(vl_chart(df) |> vl_mark_circle(clip = TRUE)), enc_args))
@@ -727,7 +719,7 @@ jg_scatter <- function(x, y,
             keep_g <- is.finite(fv)
             if (sum(keep_g) >= 2L) {
               part <- data.frame(
-                x = gx[keep_g], fit = fv[keep_g],
+                x = gx[keep_g], y = fv[keep_g],
                 lo = fv[keep_g] - crit * sv[keep_g],
                 hi = fv[keep_g] + crit * sv[keep_g],
                 stringsAsFactors = FALSE
@@ -741,7 +733,7 @@ jg_scatter <- function(x, y,
         if (is.null(fit)) next
         pred <- tryCatch(stats::predict(fit, newdata = data.frame(sx = gx), interval = "confidence", level = ci_lvl), error = function(e) NULL)
         if (is.null(pred)) next
-        part <- data.frame(x = gx, fit = pred[, "fit"], lo = pred[, "lwr"], hi = pred[, "upr"], stringsAsFactors = FALSE)
+        part <- data.frame(x = gx, y = pred[, "fit"], lo = pred[, "lwr"], hi = pred[, "upr"], stringsAsFactors = FALSE)
       }
       if (has_grp) part$group <- fg
       reg_parts[[length(reg_parts) + 1L]] <- part
@@ -762,7 +754,7 @@ jg_scatter <- function(x, y,
         vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
         vl_encode(
           x     = vl_q("x", scale = x_scale),
-          y     = vl_q("fit", scale = y_scale),
+          y     = vl_q("y", scale = y_scale),
           color = make_color_enc()
         )
     }
@@ -785,13 +777,15 @@ jg_scatter <- function(x, y,
     loop_g <- if (has_grp) unique_groups else "__all__"
     dom_scale <- vl_scale(domain = dom, zero = FALSE)
 
-    if (identical(kind, "density") && stats::sd(arr) > 0) {
+    if (identical(kind, "density") && is.finite(.jg_safe_std(arr)) && .jg_safe_std(arr) > 0) {
       parts <- list()
+      grid <- seq(dom[1L], dom[2L], length.out = 128L)
       for (g in loop_g) {
         ga <- if (has_grp) arr[df$group == g] else arr
-        if (length(ga) < 2L || stats::sd(ga) == 0) next
-        d <- stats::density(ga, n = 128L, from = dom[1L], to = dom[2L])
-        p_df <- data.frame(v = as.numeric(d$x), d = as.numeric(d$y), stringsAsFactors = FALSE)
+        ga_sd <- if (length(ga) >= 2L) .jg_safe_std(ga) else 0.0
+        if (length(ga) < 2L || !is.finite(ga_sd) || ga_sd == 0) next
+        dens <- .jg_gaussian_kde_at(ga, grid)
+        p_df <- data.frame(v = grid, d = dens, stringsAsFactors = FALSE)
         if (has_grp) p_df$group <- g
         parts[[length(parts) + 1L]] <- p_df
       }
@@ -917,30 +911,24 @@ jg_histogram <- function(values,
   x <- x[is.finite(x)]
   if (length(x) < 1L) stop("jg_histogram requires at least one finite observation.", call. = FALSE)
 
-  if (length(x) < 2L || stats::sd(x) == 0) {
-    df <- data.frame(val = as.character(x[1L]), count = length(x), stringsAsFactors = FALSE)
-    return(
-      vl_chart(df) |>
-        vl_mark_bar(opacity = 0.82, strokeWidth = 0.6) |>
-        vl_encode(
-          x = vl_n("val", title = x_label),
-          y = vl_q("count", title = if (!is.null(y_label)) .decode_lbl(y_label) else "Counts"),
-          tooltip = list(
-            vl_tooltip("val:N", title = x_label),
-            vl_tooltip("count:Q", title = "Count")
-          )
-        ) |>
-        vl_properties(width = as.integer(width), height = as.integer(height))
-    )
-  }
-
+  x_sd <- if (length(x) >= 2L) .jg_safe_std(x) else 0.0
   if (is.null(breaks)) {
-    nb <- .auto_hist_bins(x)
-    breaks <- seq(min(x), max(x), length.out = nb + 1L)
+    if (length(x) < 2L || !is.finite(x_sd) || x_sd == 0.0) {
+      breaks <- c(x[1L] - 0.5, x[1L] + 0.5)
+    } else {
+      nb <- .auto_hist_bins(x)
+      breaks <- seq(min(x), max(x), length.out = nb + 1L)
+    }
   } else if (is.numeric(breaks) && length(breaks) == 1L && is.finite(breaks) && breaks >= 1) {
     # Exact equal-width bins matching Python np.histogram(arr, bins=k) instead of R's pretty()
-    nb <- max(1L, as.integer(round(breaks)))
-    breaks <- seq(min(x), max(x), length.out = nb + 1L)
+    if (length(x) < 2L || min(x) == max(x)) {
+      breaks <- c(x[1L] - 0.5, x[1L] + 0.5)
+    } else {
+      nb <- max(1L, as.integer(round(breaks)))
+      breaks <- seq(min(x), max(x), length.out = nb + 1L)
+    }
+  } else if (length(breaks) == 2L && breaks[1L] == breaks[2L]) {
+    breaks <- c(breaks[1L] - 0.5, breaks[1L] + 0.5)
   }
   h <- graphics::hist(x, breaks = breaks, plot = FALSE)
   use_dens <- isTRUE(density) || isTRUE(show_density)
@@ -951,8 +939,6 @@ jg_histogram <- function(values,
     bin_start = as.numeric(h$breaks[-length(h$breaks)]),
     bin_end   = as.numeric(h$breaks[-1L]),
     y         = y_col,
-    count     = as.integer(h$counts),
-    density   = as.numeric(h$density),
     stringsAsFactors = FALSE
   )
 
@@ -963,17 +949,16 @@ jg_histogram <- function(values,
       x2 = vl_field("bin_end"),
       y  = vl_q("y", title = y_title),
       tooltip = list(
-        vl_tooltip("bin_start:Q", format = ".3f", title = "Bin start"),
-        vl_tooltip("bin_end:Q", format = ".3f", title = "Bin end"),
-        vl_tooltip("count:Q", title = "Count"),
-        vl_tooltip("density:Q", format = ".4f", title = "Density")
+        vl_tooltip("bin_start:Q", format = ".3f", title = "Bin Start"),
+        vl_tooltip("bin_end:Q", format = ".3f", title = "Bin End"),
+        vl_tooltip("y:Q", format = if (use_dens) ".4f" else "d", title = y_title)
       )
     )
   layers <- list(bars)
 
-  if (isTRUE(show_density) && stats::sd(x) > 0) {
-    d <- stats::density(x, n = 160L, from = min(h$breaks), to = max(h$breaks))
-    dens_df <- data.frame(x = as.numeric(d$x), y = as.numeric(d$y))
+  if (isTRUE(show_density) && length(x) >= 2L) {
+    grid <- seq(min(h$breaks), max(h$breaks), length.out = 160L)
+    dens_df <- data.frame(x = grid, y = .jg_gaussian_kde_at(x, grid))
     layers[[length(layers) + 1L]] <- vl_chart(dens_df) |>
       vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
       vl_encode(
@@ -981,7 +966,7 @@ jg_histogram <- function(values,
         y = vl_q("y", title = y_title),
         tooltip = list(
           vl_tooltip("x:Q", format = ".3f", title = x_label),
-          vl_tooltip("y:Q", format = ".4f", title = "Density")
+          vl_tooltip("y:Q", format = ".4f", title = y_title)
         )
       )
   }
@@ -1006,16 +991,19 @@ jg_boxplot <- function(groups,
                        values,
                        row_ids = NULL,
                        group_order = NULL,
-                       group_label = "Total",
+                       group_label = "Group",
                        value_label = "Value",
                        show_box = TRUE,
                        show_violin = FALSE,
                        show_jitter = FALSE,
+                       show_outliers = TRUE,
                        label_outliers = FALSE,
                        use_color_palette = NULL,
                        color_palette = NULL,
                        quantiles_type = 7L,
+                       horizontal = FALSE,
                        selectable = TRUE,
+                       seed = 42L,
                        width = 460L,
                        height = 320L) {
   if (!isTRUE(show_box) && !isTRUE(show_violin) && !isTRUE(show_jitter)) {
@@ -1049,7 +1037,7 @@ jg_boxplot <- function(groups,
   max_outlier_dots <- 2000L
   max_outlier_labels <- 100L
 
-  jaspNg::jasp_with_seed(42L, {
+  jaspNg::jasp_with_seed(as.integer(seed), {
     for (gi in seq_along(unique_groups)) {
       g_idx <- as.numeric(gi - 1L)
       g_name <- unique_groups[gi]
@@ -1062,23 +1050,23 @@ jg_boxplot <- function(groups,
       iqr <- qs[3L] - qs[1L]
       is_out <- (gv < qs[1L] - 1.5 * iqr) | (gv > qs[3L] + 1.5 * iqr)
       inliers <- gv[!is_out]
-      w_lo <- if (length(inliers) > 0L) min(inliers) else min(gv)
-      w_hi <- if (length(inliers) > 0L) max(inliers) else max(gv)
+      w_lo <- if (length(inliers) > 0L) min(qs[1L], min(inliers)) else qs[1L]
+      w_hi <- if (length(inliers) > 0L) max(qs[3L], max(inliers)) else qs[3L]
 
-      if (isTRUE(show_violin) && length(gv) >= 2L && stats::sd(gv) > 0) {
+      if (isTRUE(show_violin) && length(gv) >= 2L && is.finite(.jg_safe_std(gv)) && .jg_safe_std(gv) > 0) {
         lo <- min(gv)
         hi <- max(gv)
         pad <- max((hi - lo) * 0.12, 1e-3)
         grid <- seq(lo - pad, hi + pad, length.out = 64L)
-        dens <- .gaussian_kde(gv, grid)
+        dens <- .jg_gaussian_kde_at(gv, grid)
         peak <- max(dens)
         if (!is.finite(peak) || peak <= 0) peak <- 1.0
         scaled <- (dens / peak) * vio_half_w
         violin_parts[[length(violin_parts) + 1L]] <- data.frame(
-          group = rep(g_name, length(grid)),
-          value = grid,
-          x_lo  = g_idx - scaled,
-          x_hi  = g_idx + scaled,
+          group  = rep(g_name, length(grid)),
+          value  = grid,
+          pos_lo = g_idx - scaled,
+          pos_hi = g_idx + scaled,
           stringsAsFactors = FALSE
         )
       }
@@ -1086,9 +1074,9 @@ jg_boxplot <- function(groups,
       if (isTRUE(show_box)) {
         box_parts[[length(box_parts) + 1L]] <- data.frame(
           group  = g_name,
-          x      = g_idx,
-          x_lo   = g_idx - box_half_w,
-          x_hi   = g_idx + box_half_w,
+          pos    = g_idx,
+          pos_lo = g_idx - box_half_w,
+          pos_hi = g_idx + box_half_w,
           cap_lo = g_idx - box_half_w * 0.5,
           cap_hi = g_idx + box_half_w * 0.5,
           w_lo   = w_lo,
@@ -1109,25 +1097,25 @@ jg_boxplot <- function(groups,
           out_v <- out_v[keep]
           out_r <- out_r[keep]
         }
-        outlier_parts[[length(outlier_parts) + 1L]] <- if (isTRUE(selectable)) {
-          data.frame(
-            `_row_id` = as.integer(out_r),
-            group     = rep(g_name, length(out_v)),
-            x         = rep(g_idx, length(out_v)),
-            value     = as.numeric(out_v),
-            label     = as.character(as.integer(out_r) + 1L),
-            check.names = FALSE,
-            stringsAsFactors = FALSE
-          )
-        } else {
-          data.frame(
-            group     = rep(g_name, length(out_v)),
-            x         = rep(g_idx, length(out_v)),
-            value     = as.numeric(out_v),
-            label     = as.character(as.integer(out_r) + 1L),
-            check.names = FALSE,
-            stringsAsFactors = FALSE
-          )
+        if (isTRUE(show_box) && isTRUE(show_outliers) && !isTRUE(show_jitter)) {
+          outlier_parts[[length(outlier_parts) + 1L]] <- if (isTRUE(selectable)) {
+            data.frame(
+              `_row_id` = as.integer(out_r),
+              group     = rep(g_name, length(out_v)),
+              pos       = rep(g_idx, length(out_v)),
+              value     = as.numeric(out_v),
+              check.names = FALSE,
+              stringsAsFactors = FALSE
+            )
+          } else {
+            data.frame(
+              group     = rep(g_name, length(out_v)),
+              pos       = rep(g_idx, length(out_v)),
+              value     = as.numeric(out_v),
+              check.names = FALSE,
+              stringsAsFactors = FALSE
+            )
+          }
         }
         if (isTRUE(label_outliers)) {
           lbl_v <- out_v; lbl_r <- out_r
@@ -1136,7 +1124,7 @@ jg_boxplot <- function(groups,
             lbl_v <- lbl_v[keep_l]; lbl_r <- lbl_r[keep_l]
           }
           outlier_lbl_parts[[length(outlier_lbl_parts) + 1L]] <- data.frame(
-            x     = rep(g_idx, length(lbl_v)),
+            pos   = rep(g_idx, length(lbl_v)),
             value = as.numeric(lbl_v),
             label = as.character(as.integer(lbl_r) + 1L),
             stringsAsFactors = FALSE
@@ -1150,7 +1138,7 @@ jg_boxplot <- function(groups,
           data.frame(
             `_row_id` = as.integer(gr),
             group     = rep(g_name, length(gv)),
-            x         = g_idx + jit,
+            pos       = g_idx + jit,
             value     = as.numeric(gv),
             check.names = FALSE,
             stringsAsFactors = FALSE
@@ -1158,7 +1146,7 @@ jg_boxplot <- function(groups,
         } else {
           data.frame(
             group     = rep(g_name, length(gv)),
-            x         = g_idx + jit,
+            pos       = g_idx + jit,
             value     = as.numeric(gv),
             check.names = FALSE,
             stringsAsFactors = FALSE
@@ -1175,21 +1163,10 @@ jg_boxplot <- function(groups,
     }, character(1L)),
     collapse = " || "
   )
-  x_axis <- vl_axis(values = tick_values, labelExpr = label_expr, grid = FALSE, title = group_label)
-  x_scale <- vl_scale(domain = c(-0.5, n_grps - 0.5))
-  y_scale <- vl_scale(zero = FALSE)
+  grp_axis <- vl_axis(values = tick_values, labelExpr = label_expr, grid = FALSE, title = group_label)
+  grp_scale <- vl_scale(domain = c(-0.5, n_grps - 0.5))
+  val_scale <- vl_scale(zero = FALSE)
 
-  layers <- list()
-  axis_done <- FALSE
-  enc_x <- function(field) {
-    if (!axis_done) {
-      axis_done <<- TRUE
-      vl_q(field, axis = x_axis, scale = x_scale)
-    } else {
-      vl_q(field, scale = x_scale)
-    }
-  }
-  enc_y <- function(field) vl_q(field, title = value_label, scale = y_scale)
   use_pal <- if (is.null(use_color_palette)) TRUE else isTRUE(use_color_palette)
   color_enc <- if (use_pal) {
     .make_group_color_enc(unique_groups, color_palette = color_palette, legend = NULL)
@@ -1197,108 +1174,167 @@ jg_boxplot <- function(groups,
     vl_value("#94a3b8")
   }
 
-  if (length(violin_parts) > 0L) {
-    vdf <- do.call(rbind, violin_parts)
-    layers[[length(layers) + 1L]] <- vl_chart(vdf) |>
-      vl_mark_area(orient = "horizontal", opacity = 0.35, interpolate = "monotone", clip = TRUE) |>
-      vl_encode(
-        x      = enc_x("x_lo"),
-        x2     = vl_field("x_hi"),
-        y      = enc_y("value"),
-        color  = color_enc,
-        detail = vl_n("group")
-      )
-  }
+  layers <- list()
+  axis_done <- FALSE
 
-  if (length(box_parts) > 0L) {
-    bdf <- do.call(rbind, box_parts)
-    # Whisker stem & end caps
-    layers[[length(layers) + 1L]] <- vl_chart(bdf) |>
-      vl_mark_rule(strokeWidth = 1.5) |>
-      vl_encode(x = enc_x("x"), y = enc_y("w_lo"), y2 = vl_field("w_hi"), color = color_enc)
-    layers[[length(layers) + 1L]] <- vl_chart(bdf) |>
-      vl_mark_rule(strokeWidth = 1.5) |>
-      vl_encode(x = vl_q("cap_lo"), x2 = vl_field("cap_hi"), y = vl_q("w_lo"), color = color_enc)
-    layers[[length(layers) + 1L]] <- vl_chart(bdf) |>
-      vl_mark_rule(strokeWidth = 1.5) |>
-      vl_encode(x = vl_q("cap_lo"), x2 = vl_field("cap_hi"), y = vl_q("w_hi"), color = color_enc)
-    # IQR box
-    layers[[length(layers) + 1L]] <- vl_chart(bdf) |>
-      vl_mark_rect(opacity = 0.82, strokeWidth = 1.0) |>
-      vl_encode(
-        x     = vl_q("x_lo"),
-        x2    = vl_field("x_hi"),
-        y     = vl_q("q1"),
-        y2    = vl_field("q3"),
-        color = color_enc,
-        tooltip = list(
-          vl_tooltip("group:N", title = group_label),
-          vl_tooltip("w_lo:Q", format = ".3f", title = "Lower whisker"),
-          vl_tooltip("q1:Q", format = ".3f", title = "Q1"),
-          vl_tooltip("median:Q", format = ".3f", title = "Median"),
-          vl_tooltip("q3:Q", format = ".3f", title = "Q3"),
-          vl_tooltip("w_hi:Q", format = ".3f", title = "Upper whisker")
-        )
+  if (isTRUE(horizontal)) {
+    if (length(violin_parts) > 0L) {
+      vdf <- do.call(rbind, violin_parts)
+      v_enc <- list(
+        x     = vl_q("value", title = value_label, scale = val_scale),
+        y     = vl_q("pos_lo", axis = grp_axis, scale = grp_scale),
+        y2    = vl_field("pos_hi"),
+        color = color_enc
       )
-    # Full-width median rule
-    layers[[length(layers) + 1L]] <- vl_chart(bdf) |>
-      vl_mark_rule(strokeWidth = 2.2) |>
-      vl_encode(x = vl_q("x_lo"), x2 = vl_field("x_hi"), y = vl_q("median"))
+      if (!use_pal) v_enc$detail <- vl_n("group")
+      layers[[length(layers) + 1L]] <- do.call(
+        vl_encode,
+        c(list(vl_chart(vdf) |> vl_mark_area(opacity = 0.35, interpolate = "monotone", clip = TRUE)), v_enc)
+      )
+      axis_done <- TRUE
+    }
+    if (length(box_parts) > 0L) {
+      bdf <- do.call(rbind, box_parts)
+      layers[[length(layers) + 1L]] <- vl_chart(bdf) |>
+        vl_mark_rule(strokeWidth = 1.5) |>
+        vl_encode(
+          x     = vl_q("w_lo", title = value_label, scale = val_scale),
+          x2    = vl_field("w_hi"),
+          y     = vl_q("pos", axis = grp_axis, scale = grp_scale),
+          color = color_enc
+        )
+      axis_done <- TRUE
+      layers[[length(layers) + 1L]] <- vl_chart(bdf) |>
+        vl_mark_rule(strokeWidth = 1.5) |>
+        vl_encode(x = vl_q("w_lo"), y = vl_q("cap_lo"), y2 = vl_field("cap_hi"), color = color_enc)
+      layers[[length(layers) + 1L]] <- vl_chart(bdf) |>
+        vl_mark_rule(strokeWidth = 1.5) |>
+        vl_encode(x = vl_q("w_hi"), y = vl_q("cap_lo"), y2 = vl_field("cap_hi"), color = color_enc)
+      layers[[length(layers) + 1L]] <- vl_chart(bdf) |>
+        vl_mark_rect(opacity = 0.82, strokeWidth = 1.0) |>
+        vl_encode(
+          x     = vl_q("q1"),
+          x2    = vl_field("q3"),
+          y     = vl_q("pos_lo"),
+          y2    = vl_field("pos_hi"),
+          color = color_enc,
+          tooltip = list(
+            vl_tooltip("group:N", title = group_label),
+            vl_tooltip("q1:Q", format = ".3f", title = "Q1"),
+            vl_tooltip("median:Q", format = ".3f", title = "Median"),
+            vl_tooltip("q3:Q", format = ".3f", title = "Q3")
+          )
+        )
+      layers[[length(layers) + 1L]] <- vl_chart(bdf) |>
+        vl_mark_rule(strokeWidth = 2.2) |>
+        vl_encode(x = vl_q("median"), y = vl_q("pos_lo"), y2 = vl_field("pos_hi"))
+    }
+  } else {
+    if (length(violin_parts) > 0L) {
+      vdf <- do.call(rbind, violin_parts)
+      v_enc <- list(
+        x     = vl_q("pos_lo", axis = grp_axis, scale = grp_scale),
+        x2    = vl_field("pos_hi"),
+        y     = vl_q("value", title = value_label, scale = val_scale),
+        color = color_enc
+      )
+      if (!use_pal) v_enc$detail <- vl_n("group")
+      layers[[length(layers) + 1L]] <- do.call(
+        vl_encode,
+        c(list(vl_chart(vdf) |> vl_mark_area(orient = "horizontal", opacity = 0.35, interpolate = "monotone", clip = TRUE)), v_enc)
+      )
+      axis_done <- TRUE
+    }
+
+    if (length(box_parts) > 0L) {
+      bdf <- do.call(rbind, box_parts)
+      # Whisker stem & end caps
+      layers[[length(layers) + 1L]] <- vl_chart(bdf) |>
+        vl_mark_rule(strokeWidth = 1.5) |>
+        vl_encode(
+          x     = vl_q("pos", axis = grp_axis, scale = grp_scale),
+          y     = vl_q("w_lo", title = value_label, scale = val_scale),
+          y2    = vl_field("w_hi"),
+          color = color_enc
+        )
+      axis_done <- TRUE
+      layers[[length(layers) + 1L]] <- vl_chart(bdf) |>
+        vl_mark_rule(strokeWidth = 1.5) |>
+        vl_encode(x = vl_q("cap_lo"), x2 = vl_field("cap_hi"), y = vl_q("w_lo"), color = color_enc)
+      layers[[length(layers) + 1L]] <- vl_chart(bdf) |>
+        vl_mark_rule(strokeWidth = 1.5) |>
+        vl_encode(x = vl_q("cap_lo"), x2 = vl_field("cap_hi"), y = vl_q("w_hi"), color = color_enc)
+      # IQR box
+      layers[[length(layers) + 1L]] <- vl_chart(bdf) |>
+        vl_mark_rect(opacity = 0.82, strokeWidth = 1.0) |>
+        vl_encode(
+          x     = vl_q("pos_lo"),
+          x2    = vl_field("pos_hi"),
+          y     = vl_q("q1"),
+          y2    = vl_field("q3"),
+          color = color_enc,
+          tooltip = list(
+            vl_tooltip("group:N", title = group_label),
+            vl_tooltip("q1:Q", format = ".3f", title = "Q1"),
+            vl_tooltip("median:Q", format = ".3f", title = "Median"),
+            vl_tooltip("q3:Q", format = ".3f", title = "Q3")
+          )
+        )
+      # Full-width median rule
+      layers[[length(layers) + 1L]] <- vl_chart(bdf) |>
+        vl_mark_rule(strokeWidth = 2.2) |>
+        vl_encode(x = vl_q("pos_lo"), x2 = vl_field("pos_hi"), y = vl_q("median"))
+    }
   }
 
   # Interactive points: jitter points if enabled, else outlier dots
-  pt_tooltips <- list(
-    vl_tooltip("group:N", title = group_label),
-    vl_tooltip("value:Q", format = ".3f", title = value_label)
-  )
-  if (isTRUE(selectable)) {
-    pt_tooltips <- c(list(vl_tooltip("_row_id:Q", title = "Row")), pt_tooltips)
+  build_pts_layer <- function(df_p, size_val, opacity_val, attach_axes) {
+    pt_tooltips <- list(
+      vl_tooltip("group:N", title = group_label),
+      vl_tooltip("value:Q", format = ".3f", title = value_label)
+    )
+    if (isTRUE(horizontal)) {
+      px <- if (attach_axes) vl_q("value", title = value_label, scale = val_scale) else vl_q("value")
+      py <- if (attach_axes) vl_q("pos", axis = grp_axis, scale = grp_scale) else vl_q("pos")
+    } else {
+      px <- if (attach_axes) vl_q("pos", axis = grp_axis, scale = grp_scale) else vl_q("pos")
+      py <- if (attach_axes) vl_q("value", title = value_label, scale = val_scale) else vl_q("value")
+    }
+    if (isTRUE(selectable)) {
+      pt_tooltips <- c(list(vl_tooltip("_row_id:Q", title = "Row")), pt_tooltips)
+      vl_chart(df_p) |>
+        vl_mark_circle(clip = TRUE) |>
+        vl_encode(
+          x       = px,
+          y       = py,
+          color   = color_enc,
+          opacity = vl_cond("jasp_select", 0.92, 0.25),
+          size    = vl_cond("jasp_select", size_val + 24, size_val),
+          tooltip = pt_tooltips
+        ) |>
+        vl_params(vl_select_points("jasp_select", fields = "_row_id", toggle = TRUE))
+    } else {
+      vl_chart(df_p) |>
+        vl_mark_circle(size = size_val, opacity = opacity_val, clip = TRUE) |>
+        vl_encode(x = px, y = py, color = color_enc, tooltip = pt_tooltips)
+    }
   }
+
   if (length(jitter_parts) > 0L) {
-    jdf <- do.call(rbind, jitter_parts)
-    if (isTRUE(selectable)) {
-      layers[[length(layers) + 1L]] <- vl_chart(jdf) |>
-        vl_mark_circle(clip = TRUE) |>
-        vl_encode(
-          x       = enc_x("x"),
-          y       = enc_y("value"),
-          color   = color_enc,
-          opacity = vl_cond("jasp_select", 0.88, 0.25),
-          size    = vl_cond("jasp_select", 58, 30),
-          tooltip = pt_tooltips
-        ) |>
-        vl_params(vl_select_points("jasp_select", fields = "_row_id", toggle = TRUE))
-    } else {
-      layers[[length(layers) + 1L]] <- vl_chart(jdf) |>
-        vl_mark_circle(size = 34, opacity = 0.65, clip = TRUE) |>
-        vl_encode(x = enc_x("x"), y = enc_y("value"), color = color_enc, tooltip = pt_tooltips)
-    }
+    layers[[length(layers) + 1L]] <- build_pts_layer(do.call(rbind, jitter_parts), 28, 0.55, !axis_done)
+    axis_done <- TRUE
   } else if (isTRUE(show_box) && length(outlier_parts) > 0L) {
-    odf <- do.call(rbind, outlier_parts)
-    if (isTRUE(selectable)) {
-      layers[[length(layers) + 1L]] <- vl_chart(odf) |>
-        vl_mark_circle(clip = TRUE) |>
-        vl_encode(
-          x       = enc_x("x"),
-          y       = enc_y("value"),
-          color   = color_enc,
-          opacity = vl_cond("jasp_select", 0.95, 0.35),
-          size    = vl_cond("jasp_select", 68, 42),
-          tooltip = pt_tooltips
-        ) |>
-        vl_params(vl_select_points("jasp_select", fields = "_row_id", toggle = TRUE))
-    } else {
-      layers[[length(layers) + 1L]] <- vl_chart(odf) |>
-        vl_mark_circle(size = 46, opacity = 0.85, clip = TRUE) |>
-        vl_encode(x = enc_x("x"), y = enc_y("value"), color = color_enc, tooltip = pt_tooltips)
-    }
+    layers[[length(layers) + 1L]] <- build_pts_layer(do.call(rbind, outlier_parts), 38, 0.80, !axis_done)
+    axis_done <- TRUE
   }
 
   if (isTRUE(label_outliers) && length(outlier_lbl_parts) > 0L) {
     ldf_out <- do.call(rbind, outlier_lbl_parts)
+    lx <- if (isTRUE(horizontal)) vl_q("value") else vl_q("pos")
+    ly <- if (isTRUE(horizontal)) vl_q("pos") else vl_q("value")
     layers[[length(layers) + 1L]] <- vl_chart(ldf_out) |>
       vl_mark_text(align = "left", dx = 7, fontSize = 10) |>
-      vl_encode(x = vl_q("x"), y = vl_q("value"), text = vl_n("label"))
+      vl_encode(x = lx, y = ly, text = vl_text("label"))
   }
 
   vl_layer(layers) |> vl_properties(width = as.integer(width), height = as.integer(height))
@@ -1505,6 +1541,293 @@ jg_frequency_bar <- function(categories, counts,
     enc_args$xOffset <- vl_n("group", sort = g_ord)
   }
 
-  do.call(vl_encode, c(list(vl_chart(df) |> vl_mark_bar(opacity = 0.82)), enc_args)) |>
+  do.call(vl_encode, c(list(vl_chart(df) |> vl_mark_bar(opacity = 0.82, clip = TRUE)), enc_args)) |>
     vl_properties(width = as.integer(width), height = as.integer(height))
+}
+
+#' Build JASP's Paired Samples bar chart with Morey/within-subjects SE or Student-t CI error bars.
+#'
+#' Gracefully omits error bars when `n < 2` or SEs are non-finite so emitted Vega-Lite JSON never
+#' contains raw `NaN` values. 1:1 parity with Python `jasp_graphs.pair_bar_chart`.
+#' @export
+jg_pair_bar <- function(label1, label2, mean1, mean2, se1, se2, n,
+                        error_type = "ci",
+                        ci_level = 0.95,
+                        fix_zero = TRUE,
+                        group_label = "Measure",
+                        value_label = NULL,
+                        se_label = "SE",
+                        width = 420L, height = 300L) {
+  l1 <- .decode_lbl(label1)
+  l2 <- .decode_lbl(label2)
+  m1 <- as.numeric(mean1)[1L]
+  m2 <- as.numeric(mean2)[1L]
+  s1 <- as.numeric(se1)[1L]
+  s2 <- as.numeric(se2)[1L]
+  n_obs <- as.integer(n)[1L]
+  val_lbl <- if (!is.null(value_label)) .decode_lbl(value_label) else "Mean"
+  err_t <- tolower(trimws(as.character(error_type)[1L]))
+
+  ci_lo <- NULL
+  ci_hi <- NULL
+  if (identical(err_t, "se")) {
+    lbl <- .decode_lbl(se_label)
+    if (!is.na(n_obs) && n_obs >= 2L && is.finite(s1) && is.finite(s2)) {
+      ci_lo <- c(m1 - s1, m2 - s2)
+      ci_hi <- c(m1 + s1, m2 + s2)
+    }
+  } else {
+    cl <- as.numeric(ci_level)[1L]
+    if (is.finite(cl) && cl > 1.0 && cl < 100.0) cl <- cl / 100.0
+    if (!is.finite(cl) || cl <= 0.0 || cl >= 1.0) cl <- 0.95
+    lbl <- sprintf("%d%% CI", as.integer(round(cl * 100.0)))
+    if (!is.na(n_obs) && n_obs >= 2L && is.finite(s1) && is.finite(s2)) {
+      crit <- stats::qt(0.5 + 0.5 * cl, df = max(n_obs - 1L, 1L))
+      half1 <- crit * s1
+      half2 <- crit * s2
+      ci_lo <- c(m1 - half1, m2 - half2)
+      ci_hi <- c(m1 + half1, m2 + half2)
+    }
+  }
+
+  jg_bar_plot(
+    groups         = c(l1, l2),
+    estimates      = c(m1, m2),
+    ci_lower       = ci_lo,
+    ci_upper       = ci_hi,
+    group_label    = group_label,
+    value_label    = val_lbl,
+    interval_label = lbl,
+    fix_zero       = isTRUE(fix_zero),
+    width          = as.integer(width),
+    height         = as.integer(height)
+  )
+}
+
+.jg_safe_scale_vec <- function(arr) {
+  mu <- .jg_safe_mean_and_std(arr)$mean
+  if (!is.finite(mu)) mu <- 0.0
+  d <- arr - mu
+  s <- if (length(d) > 0L) max(abs(d)) else 0.0
+  if (!is.finite(s) || s <= 0.0) return(list(u = numeric(length(arr)), mu = mu, s = 0.0))
+  list(u = d / s, mu = mu, s = s)
+}
+
+.jg_safe_corrcoef_pair <- function(xi, xj) {
+  if (length(xi) < 2L) return(NA_real_)
+  si <- .jg_safe_scale_vec(xi)
+  sj <- .jg_safe_scale_vec(xj)
+  if (si$s <= 0.0 || sj$s <= 0.0) return(NA_real_)
+  denom <- sqrt(sum(si$u * si$u) * sum(sj$u * sj$u))
+  if (!is.finite(denom) || denom <= 0.0) return(NA_real_)
+  max(-1.0, min(1.0, sum(si$u * sj$u) / denom))
+}
+
+.jg_lookup_panel <- function(panels, i, j) {
+  if (is.null(panels) || !is.list(panels) || length(panels) == 0L) return(NULL)
+  nms <- names(panels)
+  if (!is.null(nms)) {
+    k1 <- sprintf("%d,%d", i, j)
+    if (k1 %in% nms) return(panels[[k1]])
+    k2 <- sprintf("%d_%d", i, j)
+    if (k2 %in% nms) return(panels[[k2]])
+    k0 <- sprintf("%d,%d", i - 1L, j - 1L)
+    if (k0 %in% nms) return(panels[[k0]])
+    k0u <- sprintf("%d_%d", i - 1L, j - 1L)
+    if (k0u %in% nms) return(panels[[k0u]])
+  }
+  if (length(panels) >= i && is.list(panels[[i]]) && !inherits(panels[[i]], "jasp_vl_spec") && length(panels[[i]]) >= j) {
+    return(panels[[i]][[j]])
+  }
+  NULL
+}
+
+#' Build JASP's NxN correlation matrix grid (`selectable = FALSE`, non-colliding subcharts).
+#'
+#' 1:1 parity with Python `jasp_graphs.correlation_matrix_grid`:
+#' - Diagonal Sturges histogram + KDE curve (`show_density = TRUE`) or bold variable label
+#' - Lower-triangle (default) or upper-triangle (`scatter_upper = TRUE`) OLS scatterplots with `clip = TRUE`
+#' - Opposite-triangle correlation text (`stat_mat` + optional `[ci_lo, ci_hi]`) or custom sub-panels
+#'   (`lower_panels` / `upper_panels`, keyed by `"i,j"` 1-based or `"i-1,j-1"` 0-based or nested list)
+#' - Rank transformation (`use_ranks = TRUE`) via average-tie ranks
+#' @export
+jg_correlation_matrix_grid <- function(columns, var_labels,
+                                       show_density = TRUE,
+                                       stat_mat = NULL,
+                                       stat_prefix = "r",
+                                       ci_lower_mat = NULL,
+                                       ci_upper_mat = NULL,
+                                       cell_size = 145L,
+                                       max_vars = 6L,
+                                       use_ranks = FALSE,
+                                       lower_panels = NULL,
+                                       upper_panels = NULL,
+                                       scatter_upper = FALSE) {
+  col_list <- if (is.matrix(columns)) {
+    lapply(seq_len(ncol(columns)), function(k) as.numeric(columns[, k]))
+  } else if (is.data.frame(columns)) {
+    lapply(as.list(columns), as.numeric)
+  } else {
+    lapply(columns, as.numeric)
+  }
+  p <- length(col_list)
+  if (p < 2L) return(NULL)
+
+  eff_p <- min(p, max(2L, as.integer(max_vars)))
+  if (!is.null(stat_mat) && !is.matrix(stat_mat)) stat_mat <- as.matrix(stat_mat)
+  if (!is.null(ci_lower_mat) && !is.matrix(ci_lower_mat)) ci_lower_mat <- as.matrix(ci_lower_mat)
+  if (!is.null(ci_upper_mat) && !is.matrix(ci_upper_mat)) ci_upper_mat <- as.matrix(ci_upper_mat)
+  cs <- as.integer(cell_size)
+  base_labels <- vapply(as.character(var_labels)[seq_len(eff_p)], .decode_lbl, character(1L), USE.NAMES = FALSE)
+  labels <- if (isTRUE(use_ranks)) paste0("Ranks of ", base_labels) else base_labels
+
+  scatter_cell <- function(xc, yc, ax_x_title, ax_y_title) {
+    if (length(xc) < 3L) {
+      return(
+        vl_chart(data.frame(lbl = "n < 3", stringsAsFactors = FALSE)) |>
+          vl_mark_text() |>
+          vl_encode(text = vl_text("lbl")) |>
+          vl_properties(width = cs, height = cs)
+      )
+    }
+    if (isTRUE(use_ranks)) {
+      xc <- rank(xc, ties.method = "average")
+      yc <- rank(yc, ties.method = "average")
+    }
+    pt_df <- data.frame(x = xc, y = yc)
+    x_e <- vl_q("x", title = if (!is.null(ax_x_title) && nzchar(ax_x_title)) ax_x_title else NULL, scale = vl_scale(zero = FALSE))
+    y_e <- vl_q("y", title = if (!is.null(ax_y_title) && nzchar(ax_y_title)) ax_y_title else NULL, scale = vl_scale(zero = FALSE))
+    sub_layers <- list(
+      vl_chart(pt_df) |>
+        vl_mark_circle(size = 22, opacity = 0.6, clip = TRUE) |>
+        vl_encode(x = x_e, y = y_e)
+    )
+    if ((max(xc) - min(xc)) > 0.0) {
+      sx <- .jg_safe_scale_vec(xc)
+      sy <- .jg_safe_scale_vec(yc)
+      if (sx$s > 0.0) {
+        sxx <- sum(sx$u * sx$u)
+        slope_s <- if (sxx > 0.0) sum(sx$u * sy$u) / sxx else 0.0
+        gx <- c(min(xc), max(xc))
+        gy <- c(
+          sy$mu + sy$s * slope_s * ((gx[1L] - sx$mu) / sx$s),
+          sy$mu + sy$s * slope_s * ((gx[2L] - sx$mu) / sx$s)
+        )
+        sub_layers[[length(sub_layers) + 1L]] <- vl_chart(data.frame(x = gx, y = gy)) |>
+          vl_mark_line(strokeWidth = 1.5, clip = TRUE) |>
+          vl_encode(x = x_e, y = y_e)
+      }
+    }
+    vl_layer(sub_layers) |> vl_properties(width = cs, height = cs)
+  }
+
+  stat_text_cell <- function(i, j) {
+    val <- if (!is.null(stat_mat)) {
+      as.numeric(stat_mat[i, j])
+    } else {
+      xv <- col_list[[i]]
+      yv <- col_list[[j]]
+      ok <- is.finite(xv) & is.finite(yv)
+      if (sum(ok) >= 3L) {
+        xok <- xv[ok]
+        yok <- yv[ok]
+        if (isTRUE(use_ranks)) {
+          xok <- rank(xok, ties.method = "average")
+          yok <- rank(yok, ties.method = "average")
+        }
+        .jg_safe_corrcoef_pair(xok, yok)
+      } else {
+        NA_real_
+      }
+    }
+    txt <- if (is.finite(val)) sprintf("%s = %.3f", stat_prefix, val) else "NA"
+    has_ci <- !is.null(ci_lower_mat) && !is.null(ci_upper_mat) &&
+      is.finite(as.numeric(ci_lower_mat[i, j])) && is.finite(as.numeric(ci_upper_mat[i, j]))
+    if (has_ci) {
+      lo_v <- as.numeric(ci_lower_mat[i, j])
+      hi_v <- as.numeric(ci_upper_mat[i, j])
+      txt <- sprintf("%s\n[%.3f, %.3f]", txt, lo_v, hi_v)
+      return(
+        vl_chart(data.frame(lbl = txt, stringsAsFactors = FALSE)) |>
+          vl_mark_text(lineBreak = "\n") |>
+          vl_encode(text = vl_text("lbl")) |>
+          vl_properties(width = cs, height = cs)
+      )
+    }
+    vl_chart(data.frame(lbl = txt, stringsAsFactors = FALSE)) |>
+      vl_mark_text() |>
+      vl_encode(text = vl_text("lbl")) |>
+      vl_properties(width = cs, height = cs)
+  }
+
+  has_custom_panels <- (!is.null(lower_panels) && length(lower_panels) > 0L) ||
+    (!is.null(upper_panels) && length(upper_panels) > 0L)
+
+  vrows <- vector("list", eff_p)
+  for (i in seq_len(eff_p)) {
+    hcells <- vector("list", eff_p)
+    for (j in seq_len(eff_p)) {
+      if (i == j) {
+        vals <- col_list[[i]]
+        vals <- vals[is.finite(vals)]
+        if (isTRUE(use_ranks) && length(vals) > 0L) vals <- rank(vals, ties.method = "average")
+        if (isTRUE(show_density) && length(vals) >= 3L && (max(vals) - min(vals)) > 0.0) {
+          sd_i <- .jg_safe_std(vals)
+          edges_i <- if (length(vals) >= 2L && is.finite(sd_i) && sd_i > 0.0) {
+            jg_histogram_bin_edges(vals, bin_width_type = "sturges")$edges
+          } else {
+            NULL
+          }
+          hcells[[j]] <- jg_histogram(
+            vals,
+            breaks       = edges_i,
+            show_density = TRUE,
+            x_label      = if (i == eff_p) labels[i] else "",
+            y_label      = if (j == 1L) "Density" else "",
+            width        = cs,
+            height       = cs
+          )
+        } else {
+          hcells[[j]] <- vl_chart(data.frame(lbl = labels[i], stringsAsFactors = FALSE)) |>
+            vl_mark_text(fontWeight = "bold") |>
+            vl_encode(text = vl_text("lbl")) |>
+            vl_properties(width = cs, height = cs)
+        }
+      } else if ((i < j && isTRUE(scatter_upper)) || (i > j && !isTRUE(scatter_upper))) {
+        xv <- col_list[[j]]
+        yv <- col_list[[i]]
+        ok <- is.finite(xv) & is.finite(yv)
+        hcells[[j]] <- scatter_cell(
+          xv[ok],
+          yv[ok],
+          if (i == eff_p) labels[j] else NULL,
+          if (j == 1L) labels[i] else NULL
+        )
+      } else if (i > j && isTRUE(scatter_upper)) {
+        panel <- .jg_lookup_panel(lower_panels, i, j)
+        if (!is.null(panel)) {
+          hcells[[j]] <- panel
+        } else {
+          hcells[[j]] <- vl_chart(data.frame(lbl = "", stringsAsFactors = FALSE)) |>
+            vl_mark_text() |>
+            vl_encode(text = vl_text("lbl")) |>
+            vl_properties(width = cs, height = cs)
+        }
+      } else {
+        panel <- .jg_lookup_panel(upper_panels, i, j)
+        if (!is.null(panel)) {
+          hcells[[j]] <- panel
+        } else {
+          hcells[[j]] <- stat_text_cell(i, j)
+        }
+      }
+    }
+    vrows[[i]] <- vl_hconcat(hcells, spacing = 6L)
+  }
+
+  grid <- vl_vconcat(vrows, spacing = 6L)
+  if (has_custom_panels) {
+    return(grid |> vl_resolve_scale(x = "independent", y = "independent", color = "independent"))
+  }
+  grid |> vl_resolve_scale(x = "independent", y = "independent")
 }
