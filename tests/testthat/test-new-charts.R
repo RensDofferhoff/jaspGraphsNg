@@ -64,7 +64,10 @@
   walk(spec)
 }
 
-.compile_vl6_strict_with_legends <- function(named_specs, require_legend_names = character(0)) {
+.compile_vl6_strict_with_legends <- function(named_specs,
+                                             require_legend_names = character(0),
+                                             require_top_level_legend_names = character(0),
+                                             require_no_legend_names = character(0)) {
   repo_root <- .new_find_repo_root()
   node_bin <- Sys.which("node")
   node_mods <- .new_find_vl6_node_modules(repo_root)
@@ -73,7 +76,9 @@
   payload <- list(
     names = I(as.character(names(named_specs))),
     specs = I(unname(named_specs)),
-    require_legend = I(as.character(require_legend_names))
+    require_legend = I(as.character(require_legend_names)),
+    require_top_level_legend = I(as.character(require_top_level_legend_names)),
+    require_no_legend = I(as.character(require_no_legend_names))
   )
   tf <- tempfile(fileext = ".json")
   on.exit(unlink(tf), add = TRUE)
@@ -91,6 +96,8 @@
     '  const vega = vm.default && vm.default.parse ? vm.default : vm;',
     '  const payload = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));',
     '  const reqLeg = new Set(payload.require_legend || []);',
+    '  const reqTopLeg = new Set(payload.require_top_level_legend || []);',
+    '  const reqNoLeg = new Set(payload.require_no_legend || []);',
     '  function countLegends(vgSpec) {',
     '    let n = Array.isArray(vgSpec.legends) ? vgSpec.legends.length : 0;',
     '    if (Array.isArray(vgSpec.marks)) {',
@@ -116,6 +123,21 @@
     '      if (nLeg < 1) {',
     '        legFails++;',
     '        console.error("NO_LEGEND", nm_i, "legends=" + nLeg);',
+    '      }',
+    '    }',
+    '    if (reqTopLeg.has(nm_i)) {',
+    '      const topLeg = Array.isArray(c.spec.legends) ? c.spec.legends.length : 0;',
+    '      const totalLeg = countLegends(c.spec);',
+    '      if (topLeg < 1 || totalLeg !== topLeg) {',
+    '        legFails++;',
+    '        console.error("NO_TOP_LEVEL_LEGEND", nm_i, "top_legends=" + topLeg, "total_legends=" + totalLeg);',
+    '      }',
+    '    }',
+    '    if (reqNoLeg.has(nm_i)) {',
+    '      const nLeg = countLegends(c.spec);',
+    '      if (nLeg !== 0) {',
+    '        legFails++;',
+    '        console.error("UNEXPECTED_LEGEND", nm_i, "legends=" + nLeg);',
     '      }',
     '    }',
     '  }',
@@ -720,5 +742,194 @@ test_that("all 9 new builders and 3 upgraded builders compile cleanly in strict 
     .assert_spec_invariants(specs[[nm]], name = nm, check_clipped = chk_clip)
   }
 
-  .compile_vl6_strict_with_legends(specs, require_legend_names = require_legends)
+  .compile_vl6_strict_with_legends(
+    specs,
+    require_legend_names = require_legends,
+    require_top_level_legend_names = c("pp_nobf_spikes", "pp_nobf_bare")
+  )
+})
+
+# ── 3. Phase 1.5 Polish Regressions ──────────────────────────────────────────
+
+test_that("jg_prior_and_posterior(bf10 = NULL, median = ...) hoists curve legend to top-level compiled.spec.legends", {
+  xg <- seq(-2.5, 2.5, length.out = 50L)
+  prior <- stats::dcauchy(xg, scale = sqrt(0.5))
+  post  <- stats::dnorm(xg, 0.45, 0.30)
+
+  pp_nobf_ci <- jg_prior_and_posterior(
+    xg, prior, post,
+    bf10 = NULL, median = 0.45, ci_lower = -0.14, ci_upper = 1.04
+  )
+  pp_nobf_med <- jg_prior_and_posterior(
+    xg, prior, post,
+    bf10 = NULL, median = 0.45
+  )
+  pp_nobf_full <- jg_prior_and_posterior(
+    xg, prior, post,
+    bf10 = NULL, median = 0.45, ci_lower = -0.14, ci_upper = 1.04,
+    prior_spike = list(x = 0.0, y = 0.5),
+    posterior_spike = list(x = 0.0, y = 0.12),
+    extra_curves = list("Wide" = stats::dcauchy(xg, scale = 1.0))
+  )
+  pp_with_bf <- jg_prior_and_posterior(
+    xg, prior, post,
+    bf10 = 10.5, median = 0.45, ci_lower = -0.14, ci_upper = 1.04
+  )
+
+  sp_ci <- vl_spec(pp_nobf_ci)
+  expect_equal(length(sp_ci$vconcat), 2L)
+  expect_equal(sp_ci$resolve$scale$color, "shared")
+  expect_equal(sp_ci$resolve$scale$strokeDash, "shared")
+  expect_equal(sp_ci$resolve$legend$color, "shared")
+  expect_equal(sp_ci$resolve$legend$strokeDash, "shared")
+
+  # bf10 != NULL with pizza wheel retains independent scale resolution
+  sp_bf <- vl_spec(pp_with_bf)
+  expect_equal(sp_bf$resolve$scale$color, "independent")
+  expect_equal(sp_bf$resolve$scale$strokeDash, "independent")
+
+  specs <- list(
+    pp_nobf_ci   = sp_ci,
+    pp_nobf_med  = vl_spec(pp_nobf_med),
+    pp_nobf_full = vl_spec(pp_nobf_full),
+    pp_with_bf   = sp_bf
+  )
+  for (nm in names(specs)) .assert_spec_invariants(specs[[nm]], name = nm, check_clipped = TRUE)
+  .compile_vl6_strict_with_legends(
+    specs,
+    require_legend_names = names(specs),
+    require_top_level_legend_names = c("pp_nobf_ci", "pp_nobf_med", "pp_nobf_full")
+  )
+})
+
+test_that("jg_step_curve derives risk_panel y-order and height from rk_df$group preserving group_order prefix", {
+  km_3grp <- data.frame(
+    time     = rep(c(0, 3, 6, 10), 3L),
+    estimate = c(1.0, 0.85, 0.70, 0.55,
+                 1.0, 0.90, 0.78, 0.66,
+                 1.0, 0.75, 0.58, 0.42),
+    arm      = factor(rep(c("Treatment", "Control", "Placebo"), each = 4L),
+                      levels = c("Placebo", "Treatment", "Control")),
+    stringsAsFactors = FALSE
+  )
+
+  # 1. Pooled ungrouped risk_df on grouped curves -> single "All" row, height 42, uncolored risk_panel
+  rk_pooled <- data.frame(time = c(0, 5, 10), n_risk = c(90, 64, 41))
+  c_pooled <- jg_step_curve(km_3grp, group = "arm", risk_df = rk_pooled, y_domain = c(0, 1))
+  sp_pooled <- vl_spec(c_pooled)
+  rp_pooled <- sp_pooled$vconcat[[2L]]
+  expect_equal(unlist(rp_pooled$encoding$y$sort), "All")
+  expect_equal(rp_pooled$height, 42L)
+  expect_null(rp_pooled$encoding$color)
+
+  # 2. risk_df with extra "Total" row + shuffled order -> preserves group_order prefix + appends "Total"
+  rk_extra <- data.frame(
+    time   = rep(c(0, 5, 10), 4L),
+    n_risk = c(30, 22, 14, 90, 64, 41, 30, 24, 17, 30, 18, 10),
+    arm    = rep(c("Control", "Total", "Treatment", "Placebo"), each = 3L),
+    stringsAsFactors = FALSE
+  )
+  c_extra <- jg_step_curve(km_3grp, group = "arm", risk_df = rk_extra, y_domain = c(0, 1))
+  sp_extra <- vl_spec(c_extra)
+  rp_extra <- sp_extra$vconcat[[2L]]
+  expect_equal(unlist(rp_extra$encoding$y$sort), c("Placebo", "Treatment", "Control", "Total"))
+  expect_equal(rp_extra$height, max(42L, 22L * 4L + 14L))
+  expect_null(rp_extra$encoding$color)
+
+  # 3. risk_df with subset of groups in reverse order -> 2 rows ordered by group_order prefix, colored
+  rk_subset <- data.frame(
+    time   = rep(c(0, 5, 10), 2L),
+    n_risk = c(30, 22, 14, 30, 18, 10),
+    arm    = rep(c("Control", "Placebo"), each = 3L),
+    stringsAsFactors = FALSE
+  )
+  c_subset <- jg_step_curve(km_3grp, group = "arm", risk_df = rk_subset, y_domain = c(0, 1))
+  sp_subset <- vl_spec(c_subset)
+  rp_subset <- sp_subset$vconcat[[2L]]
+  expect_equal(unlist(rp_subset$encoding$y$sort), c("Placebo", "Control"))
+  expect_equal(rp_subset$height, max(42L, 22L * 2L + 14L))
+  expect_false(is.null(rp_subset$encoding$color))
+
+  specs <- list(step_pooled = sp_pooled, step_extra = sp_extra, step_subset = sp_subset)
+  for (nm in names(specs)) .assert_spec_invariants(specs[[nm]], name = nm, check_clipped = TRUE)
+  .compile_vl6_strict_with_legends(
+    specs,
+    require_top_level_legend_names = names(specs)
+  )
+})
+
+test_that("jg_curve_with_bands supports show_legend = FALSE and jg_roc_curve supports custom legend_title", {
+  cb_x <- seq(0.01, 0.20, length.out = 20L)
+  cb_multi <- data.frame(
+    x    = rep(cb_x, 2L),
+    y    = c(exp(-12 * cb_x), exp(-20 * cb_x)),
+    lo   = c(pmax(0, exp(-12 * cb_x) - 0.05), pmax(0, exp(-20 * cb_x) - 0.05)),
+    hi   = c(pmin(1, exp(-12 * cb_x) + 0.05), pmin(1, exp(-20 * cb_x) + 0.05)),
+    plan = rep(c("Plan A", "Plan B"), each = length(cb_x)),
+    stringsAsFactors = FALSE
+  )
+  pts_df <- data.frame(x = c(0.05, 0.05), y = c(exp(-0.6), exp(-1.0)), plan = c("Plan A", "Plan B"))
+
+  c_noleg <- jg_curve_with_bands(
+    cb_multi, group = "plan", ci_lower = "lo", ci_upper = "hi",
+    points_df = pts_df, group_label = "Plan", show_legend = FALSE
+  )
+  c_withleg <- jg_curve_with_bands(
+    cb_multi, group = "plan", ci_lower = "lo", ci_upper = "hi",
+    points_df = pts_df, group_label = "Plan", show_legend = TRUE
+  )
+
+  sp_noleg <- vl_spec(c_noleg)
+  for (ly in sp_noleg$layer) {
+    if (!is.null(ly$encoding$color)) {
+      expect_true("legend" %in% names(ly$encoding$color))
+      expect_null(ly$encoding$color$legend)
+    }
+  }
+  expect_false(grepl('"legend":\\s*\\{', jaspNg::jasp_to_json(sp_noleg), perl = TRUE))
+
+  # jg_roc_curve custom legend_title and default "Model" parity
+  curves_roc <- list(
+    GLM = list(fpr = c(0, 0.2, 0.6, 1), tpr = c(0, 0.78, 0.94, 1)),
+    RF  = list(fpr = c(0, 0.15, 0.5, 1), tpr = c(0, 0.85, 0.97, 1))
+  )
+  th_df <- data.frame(fpr = c(0.2, 0.15), tpr = c(0.78, 0.85), label = c("0.5", "0.4"), curve = c("GLM", "RF"))
+
+  roc_def <- jg_roc_curve(curves = curves_roc, thresholds_df = th_df)
+  roc_cls <- jg_roc_curve(curves = curves_roc, thresholds_df = th_df, legend_title = "Classifier")
+  roc_nil <- jg_roc_curve(curves = curves_roc, mode = "pr", legend_title = NULL)
+
+  sp_roc_def <- vl_spec(roc_def)
+  sp_roc_cls <- vl_spec(roc_cls)
+  sp_roc_nil <- vl_spec(roc_nil)
+
+  line_def <- Filter(function(l) !is.null(l$encoding$color) && identical(l$mark$type, "line"), sp_roc_def$layer)[[1L]]
+  line_cls <- Filter(function(l) !is.null(l$encoding$color) && identical(l$mark$type, "line"), sp_roc_cls$layer)[[1L]]
+  line_nil <- Filter(function(l) !is.null(l$encoding$color) && identical(l$mark$type, "line"), sp_roc_nil$layer)[[1L]]
+  expect_equal(line_def$encoding$color$legend$title, "Model")
+  expect_equal(line_cls$encoding$color$legend$title, "Classifier")
+  expect_equal(line_cls$encoding$color$title, "Classifier")
+  expect_null(line_nil$encoding$color$title)
+
+  pt_cls <- Filter(function(l) identical(l$mark$type, "point"), sp_roc_cls$layer)[[1L]]
+  expect_equal(pt_cls$encoding$tooltip[[1L]]$title, "Classifier")
+
+  specs <- list(
+    curve_noleg   = sp_noleg,
+    curve_withleg = vl_spec(c_withleg),
+    roc_def       = sp_roc_def,
+    roc_cls       = sp_roc_cls,
+    roc_nil       = sp_roc_nil
+  )
+  .assert_spec_invariants(specs$curve_noleg, name = "curve_noleg", check_clipped = TRUE)
+  .assert_spec_invariants(specs$curve_withleg, name = "curve_withleg", check_clipped = TRUE)
+  .assert_spec_invariants(specs$roc_def, name = "roc_def", check_clipped = FALSE)
+  .assert_spec_invariants(specs$roc_cls, name = "roc_cls", check_clipped = FALSE)
+  .assert_spec_invariants(specs$roc_nil, name = "roc_nil", check_clipped = TRUE)
+
+  .compile_vl6_strict_with_legends(
+    specs,
+    require_top_level_legend_names = c("curve_withleg", "roc_def", "roc_cls", "roc_nil"),
+    require_no_legend_names = c("curve_noleg")
+  )
 })

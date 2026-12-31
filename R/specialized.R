@@ -207,11 +207,14 @@ jg_step_curve <- function(df,
     if (!is.na(rx_col) && !is.na(rn_col)) {
       rx <- as.numeric(risk_df[[rx_col]])
       rl <- as.character(risk_df[[rn_col]])
+      rg_col <- if (has_grp) intersect(c(group[1L], "group"), names(risk_df))[1L] else NA_character_
       rok <- is.finite(rx) & !is.na(rl)
+      if (has_grp && !is.na(rg_col)) {
+        rok <- rok & !is.na(risk_df[[rg_col]])
+      }
       if (any(rok)) {
         rk_df <- data.frame(x = rx[rok], label = rl[rok], stringsAsFactors = FALSE)
         if (has_grp) {
-          rg_col <- intersect(c(group[1L], "group"), names(risk_df))[1L]
           rk_df$group <- if (!is.na(rg_col)) {
             vapply(as.character(risk_df[[rg_col]][rok]), .decode_lbl, character(1L), USE.NAMES = FALSE)
           } else {
@@ -391,7 +394,9 @@ jg_step_curve <- function(df,
   if (!has_risk) return(main_chart)
 
   # 5. Stacked VL6 Number-at-Risk table
-  rk_levels <- if (has_grp) grp_levels else unique(rk_df$group)
+  rk_obs <- unique(as.character(rk_df$group))
+  rk_pref <- unique(c(g_ord_dec, grp_levels))
+  rk_levels <- .order_groups(rk_obs, if (length(rk_pref) > 0L) rk_pref else NULL)
   rk_h <- max(42L, 22L * length(rk_levels) + 14L)
   rk_enc <- list(
     x    = vl_q("x", title = NULL, scale = x_scale,
@@ -1629,7 +1634,8 @@ jg_curve_with_bands <- function(df,
                                 group_label = "Series",
                                 group_order = NULL,
                                 x_scale = NULL, y_scale = NULL,
-                                width = 460L, height = 300L) {
+                                width = 460L, height = 300L,
+                                show_legend = TRUE) {
   if (!is.data.frame(df) || nrow(df) == 0L) {
     stop("jg_curve_with_bands requires a non-empty data.frame.", call. = FALSE)
   }
@@ -1672,7 +1678,8 @@ jg_curve_with_bands <- function(df,
   if (has_grp) {
     plot_df$group <- gv[ok]
     grp_levels <- .order_groups(plot_df$group, g_ord_dec)
-    c_enc <- vl_n("group", title = group_label, sort = grp_levels, legend = vl_legend(title = group_label))
+    c_leg <- if (isTRUE(show_legend)) vl_legend(title = group_label) else NULL
+    c_enc <- vl_n("group", title = group_label, sort = grp_levels, legend = c_leg)
   }
 
   ci_df <- NULL
@@ -1803,7 +1810,10 @@ jg_curve_with_bands <- function(df,
 
   chart <- if (length(layers) == 1L) layers[[1L]] else vl_layer(layers)
   if (has_grp && length(layers) > 1L) {
-    chart <- chart |> vl_resolve_scale(color = "shared") |> vl_resolve_legend(color = "shared")
+    chart <- chart |> vl_resolve_scale(color = "shared")
+    if (isTRUE(show_legend)) {
+      chart <- chart |> vl_resolve_legend(color = "shared")
+    }
   }
   chart |> vl_properties(width = as.integer(width), height = as.integer(height))
 }

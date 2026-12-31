@@ -352,7 +352,8 @@ jg_prior_and_posterior <- function(x, prior_density, posterior_density,
                               show_pizza = FALSE, width = width)
     return(
       vl_vconcat(header, main_chart, spacing = 6L) |>
-        vl_resolve_scale(color = "independent", shape = "independent", strokeDash = "independent")
+        vl_resolve_scale(color = "shared", strokeDash = "shared") |>
+        vl_resolve_legend(color = "shared", strokeDash = "shared")
     )
   }
 

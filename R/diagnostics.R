@@ -281,8 +281,10 @@ jg_roc_curve <- function(fpr = NULL, tpr = NULL,
                          width = 420L, height = 340L,
                          auc = NULL,
                          thresholds_df = NULL,
-                         mode = c("roc", "pr")) {
+                         mode = c("roc", "pr"),
+                         legend_title = "Model") {
   mode <- match.arg(mode)
+  leg_title <- if (is.null(legend_title)) NULL else .decode_lbl(legend_title)
   if (is.null(x_label)) {
     x_label <- if (identical(mode, "pr")) "Recall" else "1 - Specificity (False Positive Rate)"
   }
@@ -388,7 +390,11 @@ jg_roc_curve <- function(fpr = NULL, tpr = NULL,
   }
 
   c_enc <- if (isTRUE(multi)) {
-    vl_n("curve", title = "Model", legend = vl_legend(title = "Model"))
+    if (is.null(leg_title)) {
+      vl_n("curve", title = NULL)
+    } else {
+      vl_n("curve", title = leg_title, legend = vl_legend(title = leg_title))
+    }
   } else {
     NULL
   }
@@ -440,7 +446,8 @@ jg_roc_curve <- function(fpr = NULL, tpr = NULL,
             if (nm %in% names(curve_label_map)) unname(curve_label_map[[nm]]) else .decode_lbl(nm)
           }, character(1L), USE.NAMES = FALSE)
           th_enc$color <- c_enc
-          th_enc$tooltip <- c(list(vl_tooltip("curve:N", title = "Model")), th_tt)
+          th_title <- if (!is.null(leg_title) && nzchar(leg_title)) leg_title else "Curve"
+          th_enc$tooltip <- c(list(vl_tooltip("curve:N", title = th_title)), th_tt)
         }
         layers[[length(layers) + 1L]] <- do.call(
           vl_encode,
