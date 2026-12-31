@@ -270,33 +270,76 @@ jg_residuals_plot <- function(fitted, residuals,
   chart |> vl_properties(width = as.integer(width), height = as.integer(height))
 }
 
-#' Build a theme-free ROC (or Precision-Recall) curve with optional chance diagonal.
+#' Build a theme-free ROC (or Precision-Recall) curve with optional chance diagonal/baseline,
+#' AUC annotation, and marked optimal threshold points.
 #' @export
 jg_roc_curve <- function(fpr = NULL, tpr = NULL,
                          curves = NULL,
-                         x_label = "1 - Specificity (False Positive Rate)",
-                         y_label = "Sensitivity (True Positive Rate)",
+                         x_label = NULL,
+                         y_label = NULL,
                          diagonal = TRUE,
-                         width = 420L, height = 340L) {
+                         width = 420L, height = 340L,
+                         auc = NULL,
+                         thresholds_df = NULL,
+                         mode = c("roc", "pr")) {
+  mode <- match.arg(mode)
+  if (is.null(x_label)) {
+    x_label <- if (identical(mode, "pr")) "Recall" else "1 - Specificity (False Positive Rate)"
+  }
+  if (is.null(y_label)) {
+    y_label <- if (identical(mode, "pr")) "Precision" else "Sensitivity (True Positive Rate)"
+  }
   x_label <- .decode_lbl(x_label)
   y_label <- .decode_lbl(y_label)
+  metric_lbl <- if (identical(mode, "pr")) "PR-AUC" else "AUC"
 
   parts <- list()
   multi <- FALSE
+  curve_label_map <- character(0)
+  single_auc <- NULL
+
   if (!is.null(curves) && is.list(curves) && length(curves) > 0L) {
     cnms <- names(curves)
     if (is.null(cnms)) cnms <- paste0("Curve ", seq_along(curves))
+    cnms_dec <- vapply(cnms, .decode_lbl, character(1L), USE.NAMES = FALSE)
+    multi <- length(curves) > 1L
+
+    auc_vals <- rep(NA_real_, length(curves))
+    if (!is.null(auc) && length(auc) > 0L) {
+      auc_num <- as.numeric(auc)
+      if (!is.null(names(auc))) {
+        anms <- vapply(names(auc), .decode_lbl, character(1L), USE.NAMES = FALSE)
+        for (i in seq_along(curves)) {
+          mi <- match(cnms_dec[i], anms)
+          if (is.na(mi)) mi <- match(cnms[i], names(auc))
+          if (!is.na(mi) && is.finite(auc_num[mi])) auc_vals[i] <- auc_num[mi]
+        }
+      } else if (length(auc_num) == length(curves)) {
+        auc_vals <- auc_num
+      } else if (length(auc_num) == 1L && !multi) {
+        auc_vals[1L] <- auc_num[1L]
+      }
+    }
+
     for (i in seq_along(curves)) {
       cobj <- curves[[i]]
-      xa <- as.numeric(cobj$x %||% cobj$fpr %||% cobj[[1L]])
-      ya <- as.numeric(cobj$y %||% cobj$tpr %||% cobj[[2L]])
+      xa <- as.numeric(cobj$x %||% cobj$fpr %||% cobj$recall %||% cobj[[1L]])
+      ya <- as.numeric(cobj$y %||% cobj$tpr %||% cobj$precision %||% cobj[[2L]])
       if (length(xa) != length(ya) || length(xa) == 0L) {
         stop(sprintf("ROC curve '%s' must have equal non-empty x/y vectors", cnms[i]), call. = FALSE)
       }
+      disp_nm <- if (isTRUE(multi) && is.finite(auc_vals[i])) {
+        sprintf("%s (%s = %.3f)", cnms_dec[i], metric_lbl, auc_vals[i])
+      } else {
+        cnms_dec[i]
+      }
+      curve_label_map[cnms[i]] <- disp_nm
+      curve_label_map[cnms_dec[i]] <- disp_nm
+      if (!multi && is.finite(auc_vals[i])) single_auc <- auc_vals[i]
       ok <- is.finite(xa) & is.finite(ya)
       if (any(ok)) {
         parts[[length(parts) + 1L]] <- data.frame(
-          curve = rep(cnms[i], sum(ok)),
+          curve = rep(disp_nm, sum(ok)),
           x     = xa[ok],
           y     = ya[ok],
           order = seq_len(sum(ok)),
@@ -304,17 +347,19 @@ jg_roc_curve <- function(fpr = NULL, tpr = NULL,
         )
       }
     }
-    multi <- length(curves) > 1L
   } else if (!is.null(fpr) && !is.null(tpr)) {
     xa <- as.numeric(fpr)
     ya <- as.numeric(tpr)
     if (length(xa) != length(ya) || length(xa) == 0L) {
       stop("fpr and tpr must be non-empty and equal length", call. = FALSE)
     }
+    if (!is.null(auc) && length(auc) >= 1L && is.finite(as.numeric(auc)[1L])) {
+      single_auc <- as.numeric(auc)[1L]
+    }
     ok <- is.finite(xa) & is.finite(ya)
     if (any(ok)) {
       parts[[1L]] <- data.frame(
-        curve = rep("ROC", sum(ok)),
+        curve = rep(if (identical(mode, "pr")) "PR" else "ROC", sum(ok)),
         x     = xa[ok],
         y     = ya[ok],
         order = seq_len(sum(ok)),
@@ -331,10 +376,21 @@ jg_roc_curve <- function(fpr = NULL, tpr = NULL,
   y_enc <- vl_q("y", title = y_label, scale = vl_scale(domain = c(0.0, 1.0)))
 
   layers <- list()
-  if (isTRUE(diagonal)) {
+  if (identical(mode, "roc") && isTRUE(diagonal)) {
     layers[[length(layers) + 1L]] <- vl_chart(data.frame(x = c(0.0, 1.0), y = c(0.0, 1.0))) |>
       vl_mark_line(strokeDash = c(5, 4), opacity = 0.6, strokeWidth = 1.2) |>
       vl_encode(x = x_enc, y = y_enc)
+  } else if (identical(mode, "pr") && (isTRUE(diagonal) || (is.numeric(diagonal) && is.finite(diagonal[1L])))) {
+    base_y <- if (is.numeric(diagonal) && !is.logical(diagonal)) as.numeric(diagonal)[1L] else 0.5
+    layers[[length(layers) + 1L]] <- vl_chart(data.frame(x = c(0.0, 1.0), y = c(base_y, base_y))) |>
+      vl_mark_line(strokeDash = c(5, 4), opacity = 0.6, strokeWidth = 1.2, clip = TRUE) |>
+      vl_encode(x = x_enc, y = y_enc)
+  }
+
+  c_enc <- if (isTRUE(multi)) {
+    vl_n("curve", title = "Model", legend = vl_legend(title = "Model"))
+  } else {
+    NULL
   }
 
   enc_args <- list(
@@ -348,15 +404,66 @@ jg_roc_curve <- function(fpr = NULL, tpr = NULL,
     )
   )
   if (isTRUE(multi)) {
-    enc_args$color <- vl_n("curve", title = "Model", legend = vl_legend(title = "Model"))
+    enc_args$color <- c_enc
   }
   layers[[length(layers) + 1L]] <- do.call(vl_encode, c(list(vl_chart(df) |> vl_mark_line(strokeWidth = 2.0, clip = TRUE)), enc_args))
+
+  # Optional optimal threshold markers
+  if (!is.null(thresholds_df) && is.data.frame(thresholds_df) && nrow(thresholds_df) > 0L) {
+    tx_col <- intersect(c("x", "fpr", "recall"), names(thresholds_df))[1L]
+    ty_col <- intersect(c("y", "tpr", "precision"), names(thresholds_df))[1L]
+    if (!is.na(tx_col) && !is.na(ty_col)) {
+      tx <- as.numeric(thresholds_df[[tx_col]])
+      ty <- as.numeric(thresholds_df[[ty_col]])
+      tok <- is.finite(tx) & is.finite(ty)
+      if (any(tok)) {
+        tdf <- data.frame(x = tx[tok], y = ty[tok], stringsAsFactors = FALSE)
+        th_tt <- list(
+          vl_tooltip("x:Q", format = ".3f", title = x_label),
+          vl_tooltip("y:Q", format = ".3f", title = y_label)
+        )
+        tl_col <- intersect(c("label", "threshold"), names(thresholds_df))[1L]
+        has_tlbl <- !is.na(tl_col)
+        if (has_tlbl) {
+          raw_tl <- thresholds_df[[tl_col]][tok]
+          tdf$lbl <- if (is.numeric(raw_tl)) {
+            sprintf("t = %.2f", raw_tl)
+          } else {
+            vapply(as.character(raw_tl), function(s) if (is.na(s)) "" else .decode_lbl(s), character(1L), USE.NAMES = FALSE)
+          }
+          th_tt <- c(list(vl_tooltip("lbl:N", title = "Threshold")), th_tt)
+        }
+        th_enc <- list(x = x_enc, y = y_enc, tooltip = th_tt)
+        if (isTRUE(multi) && ("curve" %in% names(thresholds_df))) {
+          rc_raw <- as.character(thresholds_df$curve[tok])
+          tdf$curve <- vapply(rc_raw, function(nm) {
+            if (nm %in% names(curve_label_map)) unname(curve_label_map[[nm]]) else .decode_lbl(nm)
+          }, character(1L), USE.NAMES = FALSE)
+          th_enc$color <- c_enc
+          th_enc$tooltip <- c(list(vl_tooltip("curve:N", title = "Model")), th_tt)
+        }
+        layers[[length(layers) + 1L]] <- do.call(
+          vl_encode,
+          c(list(vl_chart(tdf) |> vl_mark_point(filled = TRUE, size = 80, shape = "diamond", clip = TRUE)), th_enc)
+        )
+        if (has_tlbl && any(nzchar(tdf$lbl))) {
+          layers[[length(layers) + 1L]] <- vl_chart(tdf[nzchar(tdf$lbl), , drop = FALSE]) |>
+            vl_mark_text(align = "left", dx = 6, dy = -6, fontSize = 10, clip = TRUE) |>
+            vl_encode(x = x_enc, y = y_enc, text = vl_text("lbl"))
+        }
+      }
+    }
+  }
 
   chart <- vl_layer(layers)
   if (isTRUE(multi)) {
     chart <- chart |> vl_resolve_scale(color = "shared") |> vl_resolve_legend(color = "shared")
   }
-  chart |> vl_properties(width = as.integer(width), height = as.integer(height))
+  chart <- chart |> vl_properties(width = as.integer(width), height = as.integer(height))
+  if (!is.null(single_auc) && is.finite(single_auc)) {
+    chart <- chart |> vl_properties(title = sprintf("%s = %.3f", metric_lbl, single_auc))
+  }
+  chart
 }
 
 #' Build a theme-free Scree Plot with optional Parallel Analysis curve and Kaiser reference line.
@@ -425,7 +532,9 @@ jg_scree_plot <- function(eigenvalues,
   chart |> vl_properties(width = as.integer(width), height = as.integer(height))
 }
 
-#' Build a horizontal Forest Plot of point estimates and credible/confidence intervals.
+#' Build a horizontal Forest Plot of point estimates and credible/confidence intervals,
+#' with optional study weights, pooled summary diamond (+ prediction interval), and right-hand
+#' formatted estimate/CI annotation panel.
 #' @export
 jg_forest_plot <- function(labels, estimates, ci_lower, ci_upper,
                            groups = NULL,
@@ -434,12 +543,17 @@ jg_forest_plot <- function(labels, estimates, ci_lower, ci_upper,
                            value_label = "Estimate",
                            label_title = "Term",
                            interval_label = "95% CI",
-                           width = 460L, height = NULL) {
+                           width = 460L, height = NULL,
+                           weights = NULL,
+                           pooled = NULL,
+                           annotate = FALSE) {
   n <- length(labels)
   if (n == 0L || length(estimates) != n || length(ci_lower) != n || length(ci_upper) != n) {
     stop("labels, estimates, ci_lower, and ci_upper must be non-empty and equal length", call. = FALSE)
   }
   if (!is.null(groups) && length(groups) != n) stop("groups must match labels length", call. = FALSE)
+  has_weights <- !is.null(weights)
+  if (has_weights && length(weights) != n) stop("weights must match labels length", call. = FALSE)
 
   lbls <- vapply(as.character(labels), .decode_lbl, character(1L), USE.NAMES = FALSE)
   value_label <- .decode_lbl(value_label)
@@ -447,11 +561,15 @@ jg_forest_plot <- function(labels, estimates, ci_lower, ci_upper,
   interval_label <- .decode_lbl(interval_label)
   x_title <- if (nzchar(interval_label)) sprintf("%s (%s)", value_label, interval_label) else value_label
 
+  est_num <- as.numeric(estimates)
+  lo_num  <- as.numeric(ci_lower)
+  hi_num  <- as.numeric(ci_upper)
+
   df <- data.frame(
     label    = lbls,
-    estimate = as.numeric(estimates),
-    ci_lo    = as.numeric(ci_lower),
-    ci_hi    = as.numeric(ci_upper),
+    estimate = est_num,
+    ci_lo    = lo_num,
+    ci_hi    = hi_num,
     stringsAsFactors = FALSE
   )
   has_grp <- !is.null(groups)
@@ -467,8 +585,33 @@ jg_forest_plot <- function(labels, estimates, ci_lower, ci_upper,
     c_enc <- vl_n("group", title = "Group", legend = vl_legend(title = "Group"))
     tt <- c(list(tt[[1L]], vl_tooltip("group:N", title = "Group")), tt[2:4])
   }
+  if (has_weights) {
+    w_num <- as.numeric(weights)
+    pos_w <- w_num[is.finite(w_num) & w_num > 0]
+    w_fill <- if (length(pos_w) > 0L) min(pos_w) else 1.0
+    w_num[!is.finite(w_num) | w_num <= 0] <- w_fill
+    df$weight <- w_num
+    tt <- c(tt, list(vl_tooltip("weight:Q", format = ".2f", title = "Weight")))
+  }
 
-  y_enc <- vl_n("label", title = label_title, sort = lbls)
+  has_pooled <- !is.null(pooled) && is.list(pooled)
+  p_lbl <- NULL
+  p_est <- NA_real_
+  p_lo  <- NA_real_
+  p_hi  <- NA_real_
+  all_lbls <- lbls
+  if (has_pooled) {
+    p_est <- as.numeric(pooled$estimate)[1L]
+    p_lo  <- as.numeric(pooled$ci_lower)[1L]
+    p_hi  <- as.numeric(pooled$ci_upper)[1L]
+    if (!is.finite(p_est) || !is.finite(p_lo) || !is.finite(p_hi)) {
+      stop("pooled must provide finite estimate, ci_lower, and ci_upper.", call. = FALSE)
+    }
+    p_lbl <- .decode_lbl(pooled$label %||% "Pooled")
+    all_lbls <- c(lbls, p_lbl)
+  }
+
+  y_enc <- vl_n("label", title = label_title, sort = all_lbls)
   layers <- list()
   if (isTRUE(zero_line)) {
     layers[[length(layers) + 1L]] <- vl_chart(data.frame(x = as.numeric(reference_value))) |>
@@ -490,14 +633,94 @@ jg_forest_plot <- function(labels, estimates, ci_lower, ci_upper,
     pts_args$color <- c_enc
   }
   layers[[length(layers) + 1L]] <- do.call(vl_encode, c(list(vl_chart(df) |> vl_mark_errorbar(ticks = list(size = 10), rule = list(strokeWidth = 1.6))), err_args))
-  layers[[length(layers) + 1L]] <- do.call(vl_encode, c(list(vl_chart(df) |> vl_mark_point(filled = TRUE, size = 80, clip = TRUE)), pts_args))
+  if (has_weights) {
+    pts_args$size <- vl_q("weight", title = "Weight", scale = vl_scale(range = c(45, 260)), legend = NULL)
+    layers[[length(layers) + 1L]] <- do.call(vl_encode, c(list(vl_chart(df) |> vl_mark_point(shape = "square", filled = TRUE, clip = TRUE)), pts_args))
+  } else {
+    layers[[length(layers) + 1L]] <- do.call(vl_encode, c(list(vl_chart(df) |> vl_mark_point(filled = TRUE, size = 80, clip = TRUE)), pts_args))
+  }
+
+  if (has_pooled) {
+    pred_lo <- if (!is.null(pooled$pred_lower)) as.numeric(pooled$pred_lower)[1L] else NA_real_
+    pred_hi <- if (!is.null(pooled$pred_upper)) as.numeric(pooled$pred_upper)[1L] else NA_real_
+    if (is.finite(pred_lo) && is.finite(pred_hi)) {
+      pred_df <- data.frame(label = p_lbl, pred_lo = pred_lo, pred_hi = pred_hi, stringsAsFactors = FALSE)
+      layers[[length(layers) + 1L]] <- vl_chart(pred_df) |>
+        vl_mark_rule(strokeDash = c(4, 3), strokeWidth = 1.4, opacity = 0.75, clip = TRUE) |>
+        vl_encode(
+          y  = y_enc,
+          x  = vl_q("pred_lo", title = x_title, scale = vl_scale(zero = FALSE)),
+          x2 = vl_field("pred_hi"),
+          tooltip = list(
+            vl_tooltip("label:N", title = label_title),
+            vl_tooltip("pred_lo:Q", format = ".3f", title = "Pred. Lower"),
+            vl_tooltip("pred_hi:Q", format = ".3f", title = "Pred. Upper")
+          )
+        )
+      ptick_df <- data.frame(label = c(p_lbl, p_lbl), x = c(pred_lo, pred_hi), stringsAsFactors = FALSE)
+      layers[[length(layers) + 1L]] <- vl_chart(ptick_df) |>
+        vl_mark_tick(orient = "vertical", thickness = 1.4, size = 8, opacity = 0.75, clip = TRUE) |>
+        vl_encode(y = y_enc, x = vl_q("x", title = x_title, scale = vl_scale(zero = FALSE)))
+    }
+    pool_df <- data.frame(
+      label    = p_lbl,
+      estimate = p_est,
+      ci_lo    = p_lo,
+      ci_hi    = p_hi,
+      stringsAsFactors = FALSE
+    )
+    pool_tt <- list(
+      vl_tooltip("label:N", title = label_title),
+      vl_tooltip("estimate:Q", format = ".3f", title = value_label),
+      vl_tooltip("ci_lo:Q", format = ".3f", title = "Lower"),
+      vl_tooltip("ci_hi:Q", format = ".3f", title = "Upper")
+    )
+    layers[[length(layers) + 1L]] <- vl_chart(pool_df) |>
+      vl_mark_rule(strokeWidth = 2.8, clip = TRUE) |>
+      vl_encode(
+        y  = y_enc,
+        x  = vl_q("ci_lo", title = x_title, scale = vl_scale(zero = FALSE)),
+        x2 = vl_field("ci_hi"),
+        tooltip = pool_tt
+      )
+    layers[[length(layers) + 1L]] <- vl_chart(pool_df) |>
+      vl_mark_point(shape = "diamond", filled = TRUE, size = 180, clip = TRUE) |>
+      vl_encode(
+        y       = y_enc,
+        x       = vl_q("estimate", title = x_title, scale = vl_scale(zero = FALSE)),
+        tooltip = pool_tt
+      )
+  }
 
   chart <- vl_layer(layers)
   if (has_grp) {
     chart <- chart |> vl_resolve_scale(color = "shared") |> vl_resolve_legend(color = "shared")
   }
-  eff_h <- if (!is.null(height)) as.integer(height) else max(180L, min(640L, 42L * n + 60L))
-  chart |> vl_properties(width = as.integer(width), height = eff_h)
+  n_rows <- length(all_lbls)
+  eff_h <- if (!is.null(height)) as.integer(height) else max(180L, min(640L, 42L * n_rows + 60L))
+  chart <- chart |> vl_properties(width = as.integer(width), height = eff_h)
+
+  if (!isTRUE(annotate)) {
+    return(chart)
+  }
+
+  est_all <- if (has_pooled) c(est_num, p_est) else est_num
+  lo_all  <- if (has_pooled) c(lo_num, p_lo) else lo_num
+  hi_all  <- if (has_pooled) c(hi_num, p_hi) else hi_num
+  ann_txt <- sprintf("%.2f [%.2f, %.2f]", est_all, lo_all, hi_all)
+  ann_df <- data.frame(label = all_lbls, text = ann_txt, stringsAsFactors = FALSE)
+
+  annot_panel <- vl_chart(ann_df) |>
+    vl_mark_text(align = "left", baseline = "middle", fontSize = 10.5) |>
+    vl_encode(
+      x    = vl_value(4),
+      y    = vl_n("label", title = NULL, sort = all_lbls, axis = NULL),
+      text = vl_text("text")
+    ) |>
+    vl_properties(width = 128L, height = eff_h)
+
+  vl_hconcat(chart, annot_panel, spacing = 8L) |>
+    vl_resolve_scale(y = "shared")
 }
 
 #' Build a multi-chain MCMC Trace Plot.

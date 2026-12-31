@@ -80,10 +80,80 @@ jg_bf_pizza <- function(bf10, hypothesis = c("two-sided", "greater", "less"), si
   out
 }
 
-#' Build JASP's signature Prior and Posterior plot (curves, Savage-Dickey dots, CrI bar, pizza wheel).
+.jg_normalize_bayesian_spike <- function(sp, curve_name) {
+  if (is.null(sp)) return(NULL)
+  if (is.data.frame(sp) || is.list(sp)) {
+    sx <- as.numeric(sp$x %||% sp[[1L]])
+    sy <- as.numeric(sp$y %||% sp$density %||% sp[[2L]])
+    if (length(sx) == 0L || length(sx) != length(sy)) return(NULL)
+    ok <- is.finite(sx) & is.finite(sy)
+    if (!any(ok)) return(NULL)
+    return(data.frame(
+      x       = sx[ok],
+      y0      = rep(0.0, sum(ok)),
+      density = sy[ok],
+      curve   = rep(curve_name, sum(ok)),
+      stringsAsFactors = FALSE
+    ))
+  }
+  NULL
+}
+
+.jg_normalize_extra_curves <- function(extra_curves, x_default) {
+  if (is.null(extra_curves)) return(NULL)
+  if (is.data.frame(extra_curves)) {
+    if (nrow(extra_curves) == 0L) return(NULL)
+    xc <- as.numeric(extra_curves$x)
+    dc <- as.numeric(extra_curves$density %||% extra_curves$y)
+    if (length(xc) != length(dc) || length(xc) == 0L) {
+      stop("extra_curves data.frame must contain equal-length 'x' and 'density' (or 'y') columns.", call. = FALSE)
+    }
+    cc_raw <- if ("curve" %in% names(extra_curves)) {
+      extra_curves$curve
+    } else if ("series" %in% names(extra_curves)) {
+      extra_curves$series
+    } else {
+      rep("Overlay", length(xc))
+    }
+    cc <- vapply(as.character(cc_raw), .decode_lbl, character(1L), USE.NAMES = FALSE)
+    ok <- is.finite(xc) & is.finite(dc) & !is.na(cc_raw)
+    if (!any(ok)) return(NULL)
+    return(data.frame(x = xc[ok], density = dc[ok], curve = cc[ok], stringsAsFactors = FALSE))
+  }
+  if (is.list(extra_curves) && length(extra_curves) > 0L) {
+    nms <- names(extra_curves)
+    if (is.null(nms)) nms <- paste("Curve", seq_along(extra_curves))
+    parts <- list()
+    for (i in seq_along(extra_curves)) {
+      el <- extra_curves[[i]]
+      if (is.null(el)) next
+      cname <- .decode_lbl(nms[i])
+      if (is.data.frame(el) || is.list(el)) {
+        ex <- as.numeric(el$x %||% x_default)
+        ed <- as.numeric(el$density %||% el$y %||% if (length(el) >= 2L) el[[2L]] else el[[1L]])
+      } else {
+        ex <- x_default
+        ed <- as.numeric(el)
+      }
+      if (length(ex) != length(ed) || length(ex) == 0L) next
+      ok <- is.finite(ex) & is.finite(ed)
+      if (any(ok)) {
+        parts[[length(parts) + 1L]] <- data.frame(
+          x = ex[ok], density = ed[ok], curve = rep(cname, sum(ok)),
+          stringsAsFactors = FALSE
+        )
+      }
+    }
+    if (length(parts) > 0L) return(do.call(rbind, parts))
+  }
+  NULL
+}
+
+#' Build JASP's signature Prior and Posterior plot (curves, optional Savage-Dickey dots,
+#' optional point-mass spikes, optional extra curve overlays, CrI bar, and optional BF pizza wheel).
 #' @export
 jg_prior_and_posterior <- function(x, prior_density, posterior_density,
-                                   bf10,
+                                   bf10 = NULL,
                                    log_bf10 = NULL,
                                    median = NULL,
                                    ci_lower = NULL,
@@ -99,7 +169,10 @@ jg_prior_and_posterior <- function(x, prior_density, posterior_density,
                                    show_pizza = TRUE,
                                    show_savage_dickey = TRUE,
                                    show_cri = TRUE,
-                                   width = 480L, height = 300L) {
+                                   width = 480L, height = 300L,
+                                   prior_spike = NULL,
+                                   posterior_spike = NULL,
+                                   extra_curves = NULL) {
   hypothesis <- match.arg(hypothesis)
   bf_type <- match.arg(bf_type)
   parameter_label <- .decode_lbl(parameter_label)
@@ -119,24 +192,54 @@ jg_prior_and_posterior <- function(x, prior_density, posterior_density,
     stringsAsFactors = FALSE
   )
 
-  max_y <- max(c(prior_arr, post_arr, 1e-9), na.rm = TRUE)
+  extra_df <- .jg_normalize_extra_curves(extra_curves, x_arr)
+  has_extra <- !is.null(extra_df) && nrow(extra_df) > 0L
+  if (has_extra) {
+    curves_df <- rbind(curves_df, extra_df)
+    curve_order <- unique(c("Posterior", "Prior", unique(extra_df$curve)))
+    dash_pal <- list(
+      I(list(1, 0)), I(list(6, 4)), I(list(2, 2)),
+      I(list(8, 3, 2, 3)), I(list(4, 2)), I(list(10, 4))
+    )
+    dash_range <- I(lapply(seq_along(curve_order), function(k) {
+      dash_pal[[((k - 1L) %% length(dash_pal)) + 1L]]
+    }))
+  } else {
+    curve_order <- c("Posterior", "Prior")
+    dash_range <- I(list(I(list(1, 0)), I(list(6, 4))))
+  }
+
+  p_sp <- .jg_normalize_bayesian_spike(prior_spike, "Prior")
+  q_sp <- .jg_normalize_bayesian_spike(posterior_spike, "Posterior")
+  spikes_df <- if (!is.null(p_sp) && !is.null(q_sp)) {
+    rbind(p_sp, q_sp)
+  } else if (!is.null(p_sp)) {
+    p_sp
+  } else {
+    q_sp
+  }
+
+  max_y <- max(c(curves_df$density, if (!is.null(spikes_df)) spikes_df$density, 1e-9), na.rm = TRUE)
   y_top <- max_y * if (isTRUE(show_cri) && !is.null(ci_lower) && !is.null(ci_upper)) 1.22 else 1.10
+
+  dash_enc <- vl_n(
+    "curve",
+    title = NULL,
+    sort  = curve_order,
+    scale = vl_scale(
+      domain = curve_order,
+      range  = dash_range
+    )
+  )
+  color_enc <- vl_n("curve", title = NULL, sort = curve_order)
 
   lines <- vl_chart(curves_df) |>
     vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
     vl_encode(
-      x = vl_q("x", title = parameter_label),
-      y = vl_q("density", title = "Density", scale = vl_scale(domain = c(0.0, y_top))),
-      strokeDash = vl_n(
-        "curve",
-        title = NULL,
-        sort  = c("Posterior", "Prior"),
-        scale = vl_scale(
-          domain = c("Posterior", "Prior"),
-          range  = I(list(I(list(1, 0)), I(list(6, 4))))
-        )
-      ),
-      color = vl_n("curve", title = NULL, sort = c("Posterior", "Prior")),
+      x          = vl_q("x", title = parameter_label),
+      y          = vl_q("density", title = "Density", scale = vl_scale(domain = c(0.0, y_top))),
+      strokeDash = dash_enc,
+      color      = color_enc,
       tooltip = list(
         vl_tooltip("curve:N", title = "Distribution"),
         vl_tooltip("x:Q", format = ".3f", title = parameter_label),
@@ -145,6 +248,32 @@ jg_prior_and_posterior <- function(x, prior_density, posterior_density,
     )
 
   layers <- list(lines)
+
+  if (!is.null(spikes_df) && nrow(spikes_df) > 0L) {
+    sp_tt <- list(
+      vl_tooltip("curve:N", title = "Point Mass"),
+      vl_tooltip("x:Q", format = ".3f", title = parameter_label),
+      vl_tooltip("density:Q", format = ".4f", title = "Mass / Height")
+    )
+    layers[[length(layers) + 1L]] <- vl_chart(spikes_df) |>
+      vl_mark_rule(strokeWidth = 2.2, clip = TRUE) |>
+      vl_encode(
+        x          = vl_q("x"),
+        y          = vl_q("y0", scale = vl_scale(domain = c(0.0, y_top))),
+        y2         = vl_field("density"),
+        color      = color_enc,
+        strokeDash = dash_enc,
+        tooltip    = sp_tt
+      )
+    layers[[length(layers) + 1L]] <- vl_chart(spikes_df) |>
+      vl_mark_point(filled = TRUE, size = 75, clip = TRUE) |>
+      vl_encode(
+        x       = vl_q("x"),
+        y       = vl_q("density"),
+        color   = color_enc,
+        tooltip = sp_tt
+      )
+  }
 
   if (isTRUE(show_savage_dickey)) {
     nx <- as.numeric(null_x)[1L]
@@ -207,6 +336,26 @@ jg_prior_and_posterior <- function(x, prior_density, posterior_density,
   }
 
   main_chart <- vl_layer(layers) |> vl_properties(width = as.integer(width), height = as.integer(height))
+
+  has_bf <- !is.null(bf10) && length(bf10) >= 1L && !is.na(as.numeric(bf10)[1L])
+  if (!has_bf) {
+    if (!isTRUE(show_cri) || is.null(median)) return(main_chart)
+    mp <- as.character(median_prefix)[1L]
+    cri_line <- if (!is.null(ci_lower) && !is.null(ci_upper)) {
+      ci_pct <- as.integer(round(ci_level * 100))
+      sprintf("%s = %.3f, %d%% CI: [%.3f, %.3f]",
+              mp, as.numeric(median), ci_pct, as.numeric(ci_lower), as.numeric(ci_upper))
+    } else {
+      sprintf("%s = %.3f", mp, as.numeric(median))
+    }
+    header <- .summary_header(cri_line, bf10 = NULL, hypothesis = hypothesis,
+                              show_pizza = FALSE, width = width)
+    return(
+      vl_vconcat(header, main_chart, spacing = 6L) |>
+        vl_resolve_scale(color = "independent", shape = "independent", strokeDash = "independent")
+    )
+  }
+
   if (!isTRUE(show_pizza) && !isTRUE(show_cri)) return(main_chart)
 
   sym <- jg_bf_symbol(bf_type, hypothesis)

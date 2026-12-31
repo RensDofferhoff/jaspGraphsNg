@@ -120,6 +120,20 @@ export(jg_bf_robustness)
 export(jg_bf_sequential)
 export(jg_marginal_posterior)
 
+# Distribution, MCMC diagnostic & specialized statistical charts
+export(jg_distribution_plot)
+export(jg_mcmc_autocorr)
+export(jg_mcmc_density)
+export(jg_mcmc_diagnostics)
+export(jg_step_curve)
+export(jg_control_chart)
+export(jg_residual_diagnostics)
+export(jg_pp_plot)
+export(jg_probability_paper)
+export(jg_contour_plot)
+export(jg_node_edge_graph)
+export(jg_curve_with_bands)
+
 # Level 2 custom plot rendering helpers
 export(jg_base_plot_render_helper)
 export(jg_ggplot_render_helper)
