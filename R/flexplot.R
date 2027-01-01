@@ -1,18 +1,83 @@
 # Shared theme-free Vega-Lite v6 Flexplot rendering core (`jaspGraphsNg`).
 # 1:1 parity with Python `jasp_graphs.flexplot`.
 
-#' Build a safe Vega-Lite axis `labelExpr` mapping integer ticks `0..k-1` to decoded level names.
-#' 1:1 parity with Python `jasp_graphs.flexplot.build_label_expr`.
+#' Build a safe Vega-Lite axis `labelExpr` mapping integer ticks (`0..k-1` or explicit `values`)
+#' to decoded level names in O(M) time.
+#'
+#' For small axes (`<= 12` mapped ticks), emits a compact ternary chain matching Python
+#' `jasp_graphs.flexplot.build_label_expr` bit-for-bit. For larger axes (`> 12` mapped ticks),
+#' emits an O(1)-AST-depth array/object lookup so Vega's expression parser never hits call-stack
+#' overflow even at high cardinality.
+#'
+#' @param levels Character vector of axis labels.
+#' @param values Optional integer/numeric vector of tick positions corresponding to `levels`
+#'   (defaults to `0..(length(levels) - 1L)`).
+#' @param max_labels Optional positive integer upper bound on mapped ticks. When non-`NULL`
+#'   and `length(levels) > max_labels`, thins evenly (preserving endpoints). Default `NULL`
+#'   preserves all labels for full backwards compatibility with discrete factor axes.
 #' @export
-jg_build_label_expr <- function(levels) {
+jg_build_label_expr <- function(levels, values = NULL, max_labels = NULL) {
   lvls <- as.character(levels)
-  expr <- "''"
-  if (length(lvls) == 0L) return(expr)
-  for (i in rev(seq_along(lvls))) {
-    q <- as.character(jsonlite::toJSON(lvls[i], auto_unbox = TRUE))
-    expr <- sprintf("(datum.value == %d ? %s : %s)", i - 1L, q, expr)
+  n <- length(lvls)
+  if (n == 0L) return("''")
+  lvls[is.na(lvls)] <- ""
+
+  if (is.null(values)) {
+    vals <- seq.int(0L, length.out = n)
+    is_seq_0 <- TRUE
+  } else {
+    vals <- as.integer(round(as.numeric(values)))
+    if (length(vals) != n) {
+      stop("jg_build_label_expr: 'values' must have the same length as 'levels'.", call. = FALSE)
+    }
+    keep <- !is.na(vals)
+    vals <- vals[keep]
+    lvls <- lvls[keep]
+    n <- length(lvls)
+    if (n == 0L) return("''")
+    keep_u <- !duplicated(vals)
+    vals <- vals[keep_u]
+    lvls <- lvls[keep_u]
+    n <- length(lvls)
+    is_seq_0 <- identical(vals, seq.int(0L, length.out = n))
   }
-  expr
+
+  if (!is.null(max_labels)) {
+    cap <- suppressWarnings(as.integer(max_labels)[1L])
+    if (is.na(cap) || cap < 1L) {
+      stop("jg_build_label_expr: 'max_labels' must be a positive integer.", call. = FALSE)
+    }
+    if (n > cap) {
+      idx <- if (cap == 1L) 1L else unique(as.integer(round(seq(1L, n, length.out = cap))))
+      lvls <- lvls[idx]
+      vals <- vals[idx]
+      n <- length(lvls)
+      is_seq_0 <- identical(vals, seq.int(0L, length.out = n))
+    }
+  }
+
+  if (n <= 12L) {
+    quoted <- vapply(
+      lvls,
+      function(s) as.character(jsonlite::toJSON(s, auto_unbox = TRUE)),
+      character(1L),
+      USE.NAMES = FALSE
+    )
+    return(paste0(
+      paste0(sprintf("(datum.value == %d ? %s : ", vals, quoted), collapse = ""),
+      "''",
+      strrep(")", n)
+    ))
+  }
+
+  if (is_seq_0) {
+    arr_json <- as.character(jsonlite::toJSON(lvls, auto_unbox = FALSE))
+    return(paste0("(", arr_json, "[datum.value] || '')"))
+  }
+
+  obj_map <- stats::setNames(as.list(lvls), as.character(vals))
+  obj_json <- as.character(jsonlite::toJSON(obj_map, auto_unbox = TRUE))
+  paste0("(", obj_json, "[datum.value] || '')")
 }
 
 #' Bin a numeric vector into ordered quantile intervals (`[a, b]`, `(b, c]`, `(c, d]`).

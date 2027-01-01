@@ -427,6 +427,58 @@ jg_step_curve <- function(df,
 
 # ── 2. Statistical Process Control (SPC) Chart ───────────────────────────────
 
+.jg_decode_vec <- function(x) {
+  chr <- as.character(x)
+  chr[is.na(chr)] <- ""
+  u <- unique(chr)
+  dec_u <- vapply(u, .decode_lbl, character(1L), USE.NAMES = FALSE)
+  dec_u[match(chr, u)]
+}
+
+.jg_build_categorical_x_axis <- function(x_ok, x_lbls, n, title, max_ticks = 12L) {
+  max_ticks <- max(2L, as.integer(max_ticks))
+  if (n <= max_ticks) {
+    return(vl_axis(
+      title     = title,
+      values    = seq.int(0L, length.out = n),
+      labelExpr = jg_build_label_expr(x_lbls),
+      grid      = FALSE
+    ))
+  }
+
+  avail <- sort(unique(as.integer(round(x_ok))))
+  if (length(avail) <= max_ticks) {
+    tick_vals <- avail
+  } else {
+    x_lo_i <- avail[1L]
+    x_hi_i <- avail[length(avail)]
+    raw_breaks <- unique(as.integer(round(jg_pretty_breaks(x_lo_i, x_hi_i, n = 8L))))
+    tick_vals <- raw_breaks[raw_breaks %in% avail]
+    if (length(tick_vals) > max_ticks) {
+      raw_breaks2 <- unique(as.integer(round(jg_pretty_breaks(x_lo_i, x_hi_i, n = 6L))))
+      cand2 <- raw_breaks2[raw_breaks2 %in% avail]
+      if (length(cand2) >= 2L && length(cand2) <= max_ticks) {
+        tick_vals <- cand2
+      } else {
+        sel <- unique(as.integer(round(seq(1L, length(tick_vals), length.out = max_ticks))))
+        tick_vals <- tick_vals[sel]
+      }
+    }
+    if (length(tick_vals) < 2L) {
+      pick <- unique(as.integer(round(seq(1L, length(avail), length.out = min(length(avail), 8L)))))
+      tick_vals <- avail[pick]
+    }
+  }
+
+  tick_lbls <- x_lbls[tick_vals + 1L]
+  vl_axis(
+    title     = title,
+    values    = tick_vals,
+    labelExpr = jg_build_label_expr(tick_lbls, values = tick_vals),
+    grid      = FALSE
+  )
+}
+
 #' Build a theme-free Vega-Lite v6 Statistical Process Control (SPC) chart
 #' with stepped control/warning limits, stage dividers, violation highlights,
 #' optional specification limits, and `_row_id` brushing.
@@ -462,10 +514,9 @@ jg_control_chart <- function(df,
   x_raw <- df[[x]]
   is_cat_x <- is.character(x_raw) || is.factor(x_raw)
   if (is_cat_x) {
-    x_lbls <- vapply(as.character(x_raw), .decode_lbl, character(1L), USE.NAMES = FALSE)
-    x_num <- as.numeric(seq_len(n))
-    x_axis <- vl_axis(title = x_label, values = seq_len(n) - 1L, labelExpr = jg_build_label_expr(x_lbls), grid = FALSE)
-    x_num <- x_num - 1.0
+    x_lbls <- .jg_decode_vec(x_raw)
+    x_num <- as.numeric(seq_len(n)) - 1.0
+    x_axis <- NULL
   } else {
     x_num <- as.numeric(x_raw)
     is_int_x <- all(is.finite(x_num) & abs(x_num - round(x_num)) < 1e-9)
@@ -497,10 +548,14 @@ jg_control_chart <- function(df,
   xlbl_ok <- x_lbls[ok]
   n_ok <- sum(ok)
 
+  if (is_cat_x) {
+    x_axis <- .jg_build_categorical_x_axis(x_ok, x_lbls, n = n, title = x_label, max_ticks = 12L)
+  }
+
   # Stage handling
   has_stage <- !is.null(stage) && is.character(stage) && nzchar(stage[1L]) && (stage[1L] %in% names(df))
   stage_ok <- if (has_stage) {
-    vapply(as.character(df[[stage[1L]]][ok]), .decode_lbl, character(1L), USE.NAMES = FALSE)
+    .jg_decode_vec(df[[stage[1L]]][ok])
   } else {
     NULL
   }
@@ -529,13 +584,9 @@ jg_control_chart <- function(df,
   v_lbl_ok <- NULL
   if (!is.null(violation_label)) {
     if (is.character(violation_label) && length(violation_label) == 1L && (violation_label %in% names(df))) {
-      v_lbl_ok <- vapply(as.character(df[[violation_label]][ok]), function(s) {
-        if (is.na(s)) "" else .decode_lbl(s)
-      }, character(1L), USE.NAMES = FALSE)
+      v_lbl_ok <- .jg_decode_vec(df[[violation_label]][ok])
     } else if (is.character(violation_label) && length(violation_label) == n) {
-      v_lbl_ok <- vapply(violation_label[ok], function(s) {
-        if (is.na(s)) "" else .decode_lbl(s)
-      }, character(1L), USE.NAMES = FALSE)
+      v_lbl_ok <- .jg_decode_vec(violation_label[ok])
     }
   }
 
