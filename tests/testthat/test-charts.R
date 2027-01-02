@@ -287,3 +287,61 @@ test_that("jg_bf_incl_symbol and NaN-safe log-space jg_bf_display_value match ja
   expect_equal(jg_bf_display_value(Inf, "BF01", log_bf10 = 1500), 0.0)
   expect_equal(jg_bf_display_value(0.0, "BF01", log_bf10 = -1500), Inf)
 })
+
+test_that("raincloud 3*bw KDE tails, BF sequential Anecdotal centering, and Q-Q ref-line clamping hold", {
+  # 1. Raincloud KDE tails extend by 3 * jg_bw_nrd0 beyond [min, max] and taper smoothly to ~0
+  set.seed(2027)
+  g1 <- stats::rnorm(20, 250, 22)
+  g2 <- stats::rnorm(20, 230, 30)
+  rc_v <- jg_raincloud(c(rep("Zebra", 20L), rep("Alpha", 20L)), c(g1, g2), group_order = c("Zebra", "Alpha"))
+  kde_df <- unclass(rc_v)$layer[[1L]]$data$values
+  for (pair in list(list("Zebra", g1), list("Alpha", g2))) {
+    sub <- kde_df[kde_df$group == pair[[1L]], , drop = FALSE]
+    arr <- pair[[2L]]
+    bw <- jg_bw_nrd0(arr)
+    expect_equal(nrow(sub), 128L)
+    expect_equal(sub$value[1L], min(arr) - 3.0 * bw, tolerance = 1e-9)
+    expect_equal(sub$value[nrow(sub)], max(arr) + 3.0 * bw, tolerance = 1e-9)
+    expect_lt((sub$pos_top[1L] - sub$pos_base[1L]) / 0.34, 0.01)
+    expect_lt((sub$pos_top[nrow(sub)] - sub$pos_base[nrow(sub)]) / 0.34, 0.01)
+  }
+  expect_equal(unclass(rc_v)$layer[[1L]]$encoding$y$scale$nice, 5L)
+  expect_equal(unclass(rc_v)$layer[[1L]]$encoding$y$axis$tickCount, 5L)
+
+  rc_h <- jg_raincloud(rep("pair_a - pair_b", 16L), stats::rnorm(16, -1.8, 1.1), horizontal = TRUE)
+  expect_equal(unclass(rc_h)$layer[[1L]]$encoding$x$scale$nice, 5L)
+  expect_equal(unclass(rc_h)$layer[[1L]]$encoding$x$axis$tickCount, 5L)
+
+  # 2. BF sequential Jeffreys labels sit at true band midpoints (sqrt(1/3), sqrt(3)) with baseline = "middle"
+  th_bf10 <- jg_jeffreys_thresholds_df(0.6989, 8.5e7, bf_type = "BF10", hypothesis = "two-sided")$labels
+  expect_equal(th_bf10$y[th_bf10$evidence == "Anecdotal (H\u2081)"], sqrt(3.0), tolerance = 1e-12)
+  expect_equal(th_bf10$y[th_bf10$evidence == "Anecdotal (H\u2080)"], sqrt(1.0 / 3.0), tolerance = 1e-12)
+
+  th_bf01 <- jg_jeffreys_thresholds_df(3.6e-9, 1.307, bf_type = "BF01", hypothesis = "greater")$labels
+  expect_equal(th_bf01$y[th_bf01$evidence == "Anecdotal (H\u2080)"], sqrt(3.0), tolerance = 1e-12)
+  expect_equal(th_bf01$y[th_bf01$evidence == "Anecdotal (H\u208a)"], sqrt(1.0 / 3.0), tolerance = 1e-12)
+
+  th_log <- jg_jeffreys_thresholds_df(-0.35, 2.0, bf_type = "LogBF10", hypothesis = "two-sided")$labels
+  expect_equal(th_log$y[th_log$evidence == "Anecdotal (H\u2081)"], 0.5 * log(3.0), tolerance = 1e-12)
+  expect_equal(th_log$y[th_log$evidence == "Anecdotal (H\u2080)"], -0.5 * log(3.0), tolerance = 1e-12)
+
+  seq_bf10 <- jg_bf_sequential(2:60, exp(seq(log(0.7), log(8.5e7), length.out = 59L)), bf_type = "BF10")
+  seq_bf01 <- jg_bf_sequential(1:60, exp(seq(log(0.76), log(2.8e8), length.out = 60L)), bf_type = "BF01", hypothesis = "greater")
+  for (ch in list(seq_bf10, seq_bf01)) {
+    text_layers <- Filter(function(ly) is.list(ly$mark) && identical(ly$mark$type, "text"), unclass(ch)$vconcat[[2L]]$layer)
+    expect_equal(length(text_layers), 1L)
+    expect_equal(text_layers[[1L]]$mark$baseline, "middle")
+  }
+
+  # 3. Q-Q reference line clamped strictly to [min(theo), max(theo)] despite extreme outlier
+  outlier_vals <- c(-0.87, -0.68, -0.61, -0.53, -0.51, -0.45, -0.34, -0.28, -0.23, -0.20, -0.02, 0.06, 0.32, 0.39, 0.64, 3.42)
+  qq_out <- jg_qq_plot(outlier_vals, standardize = FALSE, ci_level = 0.95)
+  ref_df <- unclass(qq_out)$layer[[2L]]$data$values
+  pts_df <- unclass(qq_out)$layer[[3L]]$data$values
+  expect_equal(ref_df$x[1L], min(pts_df$theoretical), tolerance = 1e-12)
+  expect_equal(ref_df$x[2L], max(pts_df$theoretical), tolerance = 1e-12)
+  expect_lt(ref_df$x[2L], 2.0)
+  expect_equal(unclass(qq_out)$layer[[3L]]$encoding$x$scale$nice, 5L)
+  expect_equal(unclass(qq_out)$layer[[3L]]$encoding$y$scale$nice, 5L)
+  expect_equal(unclass(qq_out)$layer[[3L]]$encoding$y$axis$tickCount, 5L)
+})

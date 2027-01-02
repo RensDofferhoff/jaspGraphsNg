@@ -279,15 +279,20 @@ jg_qq_plot <- function(residuals,
     )
   }
 
-  lo <- min(min(theo), min(sample_sorted))
-  hi <- max(max(theo), max(sample_sorted))
-  ref_df <- data.frame(x = c(lo, hi), y = c(lo, hi))
+  theo_lo <- min(theo)
+  theo_hi <- max(theo)
+  ref_df <- data.frame(x = c(theo_lo, theo_hi), y = c(theo_lo, theo_hi))
+
+  x_scale <- vl_scale(zero = FALSE, nice = 5L)
+  y_scale <- vl_scale(zero = FALSE, nice = 5L)
+  x_axis <- vl_axis(tickCount = 5L)
+  y_axis <- vl_axis(tickCount = 5L)
 
   ref_line <- vl_chart(ref_df) |>
     vl_mark_line(strokeDash = c(5, 4), strokeWidth = 1.5, opacity = 0.75, clip = TRUE) |>
     vl_encode(
-      x = vl_q("x", title = x_label, scale = vl_scale(zero = FALSE)),
-      y = vl_q("y", title = y_label, scale = vl_scale(zero = FALSE))
+      x = vl_q("x", title = x_label, scale = x_scale, axis = x_axis),
+      y = vl_q("y", title = y_label, scale = y_scale, axis = y_axis)
     )
 
   tooltips <- list(
@@ -299,8 +304,8 @@ jg_qq_plot <- function(residuals,
     pts <- vl_chart(pts_df) |>
       vl_mark_circle(clip = TRUE) |>
       vl_encode(
-        x       = vl_q("theoretical", title = x_label, scale = vl_scale(zero = FALSE)),
-        y       = vl_q("sample", title = y_label, scale = vl_scale(zero = FALSE)),
+        x       = vl_q("theoretical", title = x_label, scale = x_scale, axis = x_axis),
+        y       = vl_q("sample", title = y_label, scale = y_scale, axis = y_axis),
         opacity = vl_cond("jasp_select", 0.92, 0.25),
         size    = vl_cond("jasp_select", 65, 36),
         tooltip = tooltips
@@ -310,8 +315,8 @@ jg_qq_plot <- function(residuals,
     pts <- vl_chart(pts_df) |>
       vl_mark_circle(size = 40, opacity = 0.75, clip = TRUE) |>
       vl_encode(
-        x       = vl_q("theoretical", title = x_label, scale = vl_scale(zero = FALSE)),
-        y       = vl_q("sample", title = y_label, scale = vl_scale(zero = FALSE)),
+        x       = vl_q("theoretical", title = x_label, scale = x_scale, axis = x_axis),
+        y       = vl_q("sample", title = y_label, scale = y_scale, axis = y_axis),
         tooltip = tooltips
       )
   }
@@ -327,8 +332,8 @@ jg_qq_plot <- function(residuals,
     layers[[length(layers) + 1L]] <- vl_chart(band_df) |>
       vl_mark_area(opacity = 0.18, clip = TRUE) |>
       vl_encode(
-        x  = vl_q("x", title = x_label, scale = vl_scale(zero = FALSE)),
-        y  = vl_q("lo", title = y_label, scale = vl_scale(zero = FALSE)),
+        x  = vl_q("x", title = x_label, scale = x_scale, axis = x_axis),
+        y  = vl_q("lo", title = y_label, scale = y_scale, axis = y_axis),
         y2 = vl_field("hi")
       )
   }
@@ -394,8 +399,9 @@ jg_raincloud <- function(groups, values,
       if (isTRUE(show_density) && length(g_vals) >= 2L) {
         lo <- min(g_vals)
         hi <- max(g_vals)
-        pad <- max((hi - lo) * 0.15, 1e-3)
-        grid <- seq(lo - pad, hi + pad, length.out = 64L)
+        bw <- jg_bw_nrd0(g_vals)
+        pad <- if (hi > lo && is.finite(bw) && bw > 0.0) 3.0 * bw else max((hi - lo) * 0.15, 1e-3)
+        grid <- seq(lo - pad, hi + pad, length.out = 128L)
         dens <- .gaussian_kde(g_vals, grid)
         peak <- if (max(dens) > 0) max(dens) else 1.0
         scaled <- (dens / peak) * 0.34
@@ -487,6 +493,9 @@ jg_raincloud <- function(groups, values,
     }
   }
 
+  val_scale <- vl_scale(zero = FALSE, nice = 5L)
+  val_axis <- vl_axis(tickCount = 5L)
+
   layers <- list()
   axis_attached <- FALSE
   if (isTRUE(horizontal)) {
@@ -495,7 +504,7 @@ jg_raincloud <- function(groups, values,
       layers[[length(layers) + 1L]] <- vl_chart(kde_df) |>
         vl_mark_area(opacity = 0.45, interpolate = "monotone", clip = TRUE) |>
         vl_encode(
-          x     = vl_q("value", title = value_label, scale = vl_scale(zero = FALSE)),
+          x     = vl_q("value", title = value_label, scale = val_scale, axis = val_axis),
           y     = vl_q("pos_base", axis = grp_axis, scale = grp_scale),
           y2    = vl_field("pos_top"),
           color = grp_color_title
@@ -504,7 +513,7 @@ jg_raincloud <- function(groups, values,
     }
     if (length(box_parts) > 0L) {
       box_df <- do.call(rbind, box_parts)
-      bx <- if (!axis_attached) vl_q("w_lo", title = value_label, scale = vl_scale(zero = FALSE)) else vl_q("w_lo")
+      bx <- if (!axis_attached) vl_q("w_lo", title = value_label, scale = val_scale, axis = val_axis) else vl_q("w_lo")
       by <- if (!axis_attached) vl_q("pos", axis = grp_axis, scale = grp_scale) else vl_q("pos")
       axis_attached <- TRUE
       layers[[length(layers) + 1L]] <- vl_chart(box_df) |>
@@ -528,7 +537,7 @@ jg_raincloud <- function(groups, values,
     }
     if (length(pt_parts) > 0L) {
       pt_df <- do.call(rbind, pt_parts)
-      px <- if (!axis_attached) vl_q("value", title = value_label, scale = vl_scale(zero = FALSE)) else vl_q("value")
+      px <- if (!axis_attached) vl_q("value", title = value_label, scale = val_scale, axis = val_axis) else vl_q("value")
       py <- if (!axis_attached) vl_q("pos", axis = grp_axis, scale = grp_scale) else vl_q("pos")
       layers[[length(layers) + 1L]] <- build_pts(pt_df, px, py)
     }
@@ -540,7 +549,7 @@ jg_raincloud <- function(groups, values,
         vl_encode(
           x     = vl_q("pos_base", axis = grp_axis, scale = grp_scale),
           x2    = vl_field("pos_top"),
-          y     = vl_q("value", title = value_label, scale = vl_scale(zero = FALSE)),
+          y     = vl_q("value", title = value_label, scale = val_scale, axis = val_axis),
           color = grp_color_title
         )
       axis_attached <- TRUE
@@ -548,7 +557,7 @@ jg_raincloud <- function(groups, values,
     if (length(box_parts) > 0L) {
       box_df <- do.call(rbind, box_parts)
       bx <- if (!axis_attached) vl_q("pos", axis = grp_axis, scale = grp_scale) else vl_q("pos")
-      by <- if (!axis_attached) vl_q("w_lo", title = value_label, scale = vl_scale(zero = FALSE)) else vl_q("w_lo")
+      by <- if (!axis_attached) vl_q("w_lo", title = value_label, scale = val_scale, axis = val_axis) else vl_q("w_lo")
       axis_attached <- TRUE
       layers[[length(layers) + 1L]] <- vl_chart(box_df) |>
         vl_mark_rule(strokeWidth = 1.5) |>
@@ -572,7 +581,7 @@ jg_raincloud <- function(groups, values,
     if (length(pt_parts) > 0L) {
       pt_df <- do.call(rbind, pt_parts)
       px <- if (!axis_attached) vl_q("pos", axis = grp_axis, scale = grp_scale) else vl_q("pos")
-      py <- if (!axis_attached) vl_q("value", title = value_label, scale = vl_scale(zero = FALSE)) else vl_q("value")
+      py <- if (!axis_attached) vl_q("value", title = value_label, scale = val_scale, axis = val_axis) else vl_q("value")
       layers[[length(layers) + 1L]] <- build_pts(pt_df, px, py)
     }
   }
@@ -1181,12 +1190,12 @@ jg_boxplot <- function(groups,
     if (length(violin_parts) > 0L) {
       vdf <- do.call(rbind, violin_parts)
       v_enc <- list(
-        x     = vl_q("value", title = value_label, scale = val_scale),
-        y     = vl_q("pos_lo", axis = grp_axis, scale = grp_scale),
-        y2    = vl_field("pos_hi"),
-        color = color_enc
+        x      = vl_q("value", title = value_label, scale = val_scale),
+        y      = vl_q("pos_lo", axis = grp_axis, scale = grp_scale),
+        y2     = vl_field("pos_hi"),
+        detail = vl_n("group"),
+        color  = color_enc
       )
-      if (!use_pal) v_enc$detail <- vl_n("group")
       layers[[length(layers) + 1L]] <- do.call(
         vl_encode,
         c(list(vl_chart(vdf) |> vl_mark_area(opacity = 0.35, interpolate = "monotone", clip = TRUE)), v_enc)
@@ -1233,12 +1242,12 @@ jg_boxplot <- function(groups,
     if (length(violin_parts) > 0L) {
       vdf <- do.call(rbind, violin_parts)
       v_enc <- list(
-        x     = vl_q("pos_lo", axis = grp_axis, scale = grp_scale),
-        x2    = vl_field("pos_hi"),
-        y     = vl_q("value", title = value_label, scale = val_scale),
-        color = color_enc
+        x      = vl_q("pos_lo", axis = grp_axis, scale = grp_scale),
+        x2     = vl_field("pos_hi"),
+        y      = vl_q("value", title = value_label, scale = val_scale),
+        detail = vl_n("group"),
+        color  = color_enc
       )
-      if (!use_pal) v_enc$detail <- vl_n("group")
       layers[[length(layers) + 1L]] <- do.call(
         vl_encode,
         c(list(vl_chart(vdf) |> vl_mark_area(orient = "horizontal", opacity = 0.35, interpolate = "monotone", clip = TRUE)), v_enc)

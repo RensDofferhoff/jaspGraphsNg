@@ -74,7 +74,7 @@ jg_bf_pizza <- function(bf10, hypothesis = c("two-sided", "greater", "less"), si
     lbl_df <- th$labels
     lbl_df$x_edge <- rep(as.numeric(x_max), nrow(lbl_df))
     out[[length(out) + 1L]] <- vl_chart(lbl_df) |>
-      vl_mark_text(align = "right", dx = -4, fontSize = 9.5, opacity = 0.65) |>
+      vl_mark_text(align = "right", baseline = "middle", dx = -4, fontSize = 9.5, opacity = 0.65) |>
       vl_encode(x = vl_q("x_edge"), y = vl_q("y"), text = vl_n("evidence"))
   }
   out

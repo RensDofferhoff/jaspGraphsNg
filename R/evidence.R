@@ -148,6 +148,7 @@ jg_jeffreys_thresholds_df <- function(y_min, y_max,
 
   band_lo <- c(1, 3, 10, 30, 100, 1 / 3, 1 / 10, 1 / 30, 1 / 100, 1e-6)
   band_hi <- c(3, 10, 30, 100, 1e6, 1, 1 / 3, 1 / 10, 1 / 30, 1 / 100)
+  band_bounded <- c(TRUE, TRUE, TRUE, TRUE, FALSE, TRUE, TRUE, TRUE, TRUE, FALSE)
   band_lbl <- c(
     sprintf("Anecdotal (%s)", top_lbl),
     sprintf("Moderate (%s)", top_lbl),
@@ -164,10 +165,36 @@ jg_jeffreys_thresholds_df <- function(y_min, y_max,
   lbl_y <- numeric(0)
   lbl_txt <- character(0)
   for (i in seq_along(band_lo)) {
-    y_lo <- max(to_y(band_lo[i]), lo_bound)
-    y_hi <- min(to_y(band_hi[i]), hi_bound)
-    if (y_hi <= y_lo) next
-    y_mid <- if (bf_type == "LogBF10") 0.5 * (y_lo + y_hi) else sqrt(y_lo * y_hi)
+    b_lo <- band_lo[i]
+    b_hi <- band_hi[i]
+    band_y_lo <- to_y(b_lo)
+    band_y_hi <- to_y(b_hi)
+    y_lo <- max(band_y_lo, lo_bound)
+    y_hi <- min(band_y_hi, hi_bound)
+    if (y_hi <= y_lo + 1e-12) next
+    if (isTRUE(band_bounded[i])) {
+      y_mid <- if (bf_type == "LogBF10") 0.5 * (band_y_lo + band_y_hi) else sqrt(b_lo * b_hi)
+    } else if (bf_type == "LogBF10") {
+      y_mid <- 0.5 * (y_lo + y_hi)
+    } else if (b_lo >= 1.0) {
+      eff_hi <- if (hi_bound >= b_hi) {
+        b_hi
+      } else if (hi_bound > 0.0) {
+        min(b_hi, max(y_hi, 10.0^ceiling(log10(hi_bound))))
+      } else {
+        y_hi
+      }
+      y_mid <- sqrt(b_lo * eff_hi)
+    } else {
+      eff_lo <- if (lo_bound <= b_lo) {
+        b_lo
+      } else if (lo_bound > 0.0) {
+        max(b_lo, min(y_lo, 10.0^floor(log10(lo_bound))))
+      } else {
+        y_lo
+      }
+      y_mid <- sqrt(eff_lo * b_hi)
+    }
     lbl_y <- c(lbl_y, y_mid)
     lbl_txt <- c(lbl_txt, band_lbl[i])
   }
